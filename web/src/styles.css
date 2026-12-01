@@ -1,0 +1,148 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Outfit Variable', system-ui, sans-serif;
+  --color-night: #0e0e10;
+  --color-panel: #1c1e23;
+  --color-edge: #34353e;
+  --color-muted: #aca7b8;
+  --color-accent: #b57bd3;
+  --color-accent-deep: #945ab5; /* fills behind white text */
+}
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  background-color: var(--color-night);
+  color: #fff;
+}
+
+/* The whole page, with a soft glow falling from its top edge. */
+.page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: radial-gradient(ellipse 50rem 32rem at 50% 0%, rgb(181 123 211 / 0.17), transparent) no-repeat;
+}
+
+.hero {
+  /* One pass of the playhead, and the margins around the music. */
+  --sweep: 4s;
+  --side: max(4%, calc(50% - 16rem));
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  flex: 1;
+  min-height: 42rem;
+  padding-bottom: 15rem; /* room for the staff */
+}
+
+.music {
+  position: absolute;
+  right: var(--side);
+  bottom: 1rem;
+  left: var(--side);
+  color: rgb(172 167 184 / 0.35); /* staff and bar lines */
+}
+
+.music svg {
+  display: block;
+  width: 100%;
+  fill: currentColor;
+}
+
+.music path,
+.music polygon {
+  stroke: currentColor;
+}
+
+.music .clef {
+  color: var(--color-accent);
+}
+
+.music .meterSig,
+.music .beam > polygon,
+.music .rest {
+  color: #6d647c;
+}
+
+.music .note {
+  color: #6d647c;
+  /* --at is the note's position across the music, from 0 to 1. */
+  animation: note-lit var(--sweep) ease-out calc(var(--sweep) * var(--at)) infinite;
+}
+
+@keyframes note-lit {
+  0% {
+    color: #e4bcfa;
+    filter: drop-shadow(0 0 6px #d9a6f5);
+  }
+  20%,
+  100% {
+    color: #6d647c;
+    filter: none;
+  }
+}
+
+/*
+ * Covers the staff, a little above and below. It is as wide as the music, so a
+ * note at x% is reached x% of the way through each sweep.
+ */
+.playhead-track {
+  position: absolute;
+  inset: 22% 0 14%;
+  overflow: hidden; /* keeps the glow from spilling past the staff */
+}
+
+/* As wide as the track, so translating it by 100% crosses the whole staff. */
+.playhead {
+  position: absolute;
+  inset: 0;
+  animation: sweep var(--sweep) linear infinite;
+}
+
+/* The bright line, with a soft trail behind it. It fades out at both ends. */
+.playhead::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3rem;
+  width: 3rem;
+  border-right: 2px solid #c58ae3;
+  background: linear-gradient(90deg, transparent, rgb(181 123 211 / 0.22));
+  mask-image: linear-gradient(transparent, #000 15%, #000 85%, transparent);
+}
+
+@keyframes sweep {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .music .note {
+    animation: none;
+  }
+  .playhead {
+    display: none;
+  }
+}
+
+@layer components {
+  /* The outlined button. */
+  .ghost-button {
+    @apply cursor-pointer rounded-2xl border border-edge px-4 py-2 text-sm font-medium text-white transition hover:border-accent disabled:cursor-default disabled:opacity-40;
+  }
+  .primary-button {
+    @apply cursor-pointer rounded-2xl bg-accent-deep px-6 py-3 font-semibold text-white transition hover:brightness-115 disabled:cursor-default disabled:opacity-50;
+  }
+  .chip {
+    @apply cursor-pointer rounded-lg px-3 py-2 text-sm font-medium transition;
+  }
+}

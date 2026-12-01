@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.local
+test-results/
+playwright-report/
+
+# Local-only third-party sheet music used for testing. Never commit or publish.
+music-sheets-examples/
+
+# Recognition experiment output
+spike/out/
+
+design/
