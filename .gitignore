@@ -17,5 +17,5 @@ spike/out/
 design/
 
 # Output of server/scripts/pdf_to_musicxml.py on local scores
-server/out*.musicxml
+server/*.musicxml
 *.symbols.json
