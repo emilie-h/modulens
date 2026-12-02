@@ -67,10 +67,14 @@ One-time setup:
    | Variable | Value |
    | --- | --- |
    | `AWS_REGION` | the region from step 1 |
-   | `AWS_ROLE_ARN` | `DeployRoleArn` | 
+   | `AWS_ROLE_ARN` | `DeployRoleArn` |
    | `SITE_BUCKET` | `BucketName` |
    | `SITE_URL` | `SiteUrl` |
+   | `CLOUDFRONT_DISTRIBUTION_ID` | `DistributionId` |
 
+   You can find the values in the stack's **Outputs** tab. If you created the stack before
+   `DistributionId` existed, update it from the current `infra/hosting.yml` first. The deploy
+   role needs the new `refresh-cdn` permission. The deploy job fails if a variable is missing.
 4. Under **Actions > CI**, choose **Run workflow** on `main`. The site shows an error until this
    first deploy. The job fails if the live site lacks the Content Security Policy, but by then
    the new files are already uploaded.
@@ -102,9 +106,27 @@ dependencies. `server/` and `spike/` are not part of the app and were not securi
 ## Checks
 
 ```powershell
-npm test         # unit tests
-npm run build    # type check and production build
+npm test            # unit tests
+npm run typecheck   # type check only
+npm run build       # type check and production build
 ```
+
+### Security checks
+
+`.github/workflows/security.yml` runs on pull requests, on `main`, and every Monday:
+
+| Check | Tool |
+| --- | --- |
+| Code analysis (SAST) | CodeQL for TypeScript and Python |
+| Secrets in the history | gitleaks |
+| Vulnerable dependencies | `npm audit` (in CI), `pip-audit`, dependency review on pull requests |
+| Template misconfiguration | Checkov and `cfn-lint` on `infra/hosting.yml` |
+| Running site (DAST) | OWASP ZAP baseline scan of the production build, and weekly of the live site |
+| Parts list | CycloneDX SBOM, saved as a workflow artifact |
+
+ZAP rules are in `.zap/rules.tsv`. In GitHub, also turn on secret scanning with push
+protection and Dependabot alerts, and require the `web`, `server`, `infra`, CodeQL and ZAP
+checks on `main` under **Settings > Branches**.
 
 With the dev server running, the browser test needs a Chromium-based browser:
 

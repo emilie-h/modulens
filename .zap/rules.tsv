@@ -1,0 +1,6 @@
+# OWASP ZAP baseline rules. Columns: rule id, action (IGNORE, WARN or FAIL), comment.
+# Anything not listed is reported as a warning. Turn warnings into FAIL once the scan is clean.
+10038	FAIL	Content Security Policy header not set
+10021	FAIL	X-Content-Type-Options header missing
+10020	FAIL	Anti-clickjacking header missing (frame-ancestors)
+10035	WARN	Strict-Transport-Security is only sent over HTTPS, so the local preview cannot show it

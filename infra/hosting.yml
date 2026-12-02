@@ -140,6 +140,13 @@ Resources:
               - Effect: Allow
                 Action: s3:PutObject
                 Resource: !Sub '${SiteBucket.Arn}/*'
+        - PolicyName: refresh-cdn
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: cloudfront:CreateInvalidation
+                Resource: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
 
 Outputs:
   SiteUrl:
@@ -151,3 +158,6 @@ Outputs:
   DeployRoleArn:
     Description: GitHub variable AWS_ROLE_ARN
     Value: !GetAtt DeployRole.Arn
+  DistributionId:
+    Description: GitHub variable CLOUDFRONT_DISTRIBUTION_ID
+    Value: !Ref Distribution
