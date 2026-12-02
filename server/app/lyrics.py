@@ -6,6 +6,7 @@ syllable to a note by horizontal position, keeping reading order.
 
 Pure functions only: no image or model dependencies, so they are easy to test.
 """
+
 from __future__ import annotations
 
 import re
@@ -71,7 +72,7 @@ def split_box(box: TextBox) -> list[Syllable]:
         label = re.match(r"^\d+\.", token)
         if label:
             start += label.end()
-            token = token[label.end():]
+            token = token[label.end() :]
         token = token.rstrip(".") if token.endswith("..") else token
         if not any(c.isalpha() for c in token):
             continue
@@ -79,7 +80,9 @@ def split_box(box: TextBox) -> list[Syllable]:
     return syllables
 
 
-def lyric_lines(boxes: list[TextBox], top: float, bottom: float, width: float) -> list[list[Syllable]]:
+def lyric_lines(
+    boxes: list[TextBox], top: float, bottom: float, width: float
+) -> list[list[Syllable]]:
     """Group the text between `top` and `bottom` into verses, top line first."""
     inside = sorted(
         (
@@ -102,13 +105,17 @@ def lyric_lines(boxes: list[TextBox], top: float, bottom: float, width: float) -
         rows.append([box])
     lines = []
     for row in rows:
-        syllables = [s for box in sorted(row, key=lambda b: b.left) for s in split_box(box)]
+        syllables = [
+            s for box in sorted(row, key=lambda b: b.left) for s in split_box(box)
+        ]
         if syllables:
             lines.append(syllables)
     return lines
 
 
-def align(syllables: list[Syllable], notes: list[VoiceNote], width: float) -> list[tuple[int, Syllable]]:
+def align(
+    syllables: list[Syllable], notes: list[VoiceNote], width: float
+) -> list[tuple[int, Syllable]]:
     """
     Match syllables to notes, left to right, minimising total horizontal distance.
     Notes may go without a syllable. A syllable with no plausible note is dropped.
@@ -124,7 +131,11 @@ def align(syllables: list[Syllable], notes: list[VoiceNote], width: float) -> li
         choice[i][0] = "drop"
         for j in range(1, columns + 1):
             options = (
-                (cost[i - 1][j - 1] + abs(syllables[i - 1].x - notes[eligible[j - 1]].x), "match"),
+                (
+                    cost[i - 1][j - 1]
+                    + abs(syllables[i - 1].x - notes[eligible[j - 1]].x),
+                    "match",
+                ),
                 (cost[i][j - 1], "pass"),
                 (cost[i - 1][j] + skip, "drop"),
             )
