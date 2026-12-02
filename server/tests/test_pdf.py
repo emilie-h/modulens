@@ -2,7 +2,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from app.pdf import PdfError, check_upload, merge_pages, pdf_to_musicxml
+from app.pdf import PdfError, bar_warnings, check_upload, merge_pages, pdf_to_musicxml
 
 
 def score(bars: int, parts: int = 1, first_bar: int = 1) -> bytes:
@@ -66,8 +66,8 @@ def test_refuses_a_first_page_without_music():
         merge_pages([b"<score-partwise><part-list/></score-partwise>"])
 
 
-def test_pipeline_reads_every_page_in_order_and_cleans_up(tmp_path):
-    seen = []
+def test_pipeline_reads_every_page_in_order_reports_progress_and_cleans_up():
+    seen, progress = [], []
 
     def render(data, directory):
         paths = []
@@ -78,13 +78,24 @@ def test_pipeline_reads_every_page_in_order_and_cleans_up(tmp_path):
         seen.append(directory)
         return paths
 
-    def recognise(image):
-        result = image.with_suffix(".musicxml")
-        result.write_bytes(score(2 if image.stem == "page1" else 3))
-        return result
+    def recognise(images, on_progress):
+        results = []
+        for done, image in enumerate(images, 1):
+            result = image.with_suffix(".musicxml")
+            result.write_bytes(score(2 if image.stem == "page1" else 3))
+            results.append(result)
+            on_progress(done, len(images))
+        return results
 
-    merged = pdf_to_musicxml(b"%PDF-1.7 test", render, recognise)
+    merged = pdf_to_musicxml(
+        b"%PDF-1.7 test",
+        render,
+        recognise,
+        lambda image, xml: xml,
+        lambda done, total: progress.append((done, total)),
+    )
     assert numbers(merged) == ["1", "2", "3", "4", "5"]
+    assert progress == [(1, 2), (2, 2)]
     assert not seen[0].exists()
 
 
@@ -93,4 +104,72 @@ def test_pipeline_rejects_a_bad_upload_before_rendering():
         raise AssertionError("must not render")
 
     with pytest.raises(PdfError):
-        pdf_to_musicxml(b"not a pdf", render, lambda image: image)
+        pdf_to_musicxml(b"not a pdf", render, lambda images, progress: images)
+
+
+def page_with_leading_settings_bar() -> bytes:
+    return (
+        b'<score-partwise version="4.0"><part-list/><part id="P1">'
+        b'<measure number="1"><attributes><divisions>2</divisions></attributes>'
+        b"<attributes><clef><sign>G</sign></clef></attributes></measure>"
+        b'<measure number="2"><barline><repeat direction="forward"/></barline>'
+        b"<note><rest/><duration>8</duration></note></measure>"
+        b'<measure number="3"/></part></score-partwise>'
+    )
+
+
+def test_moves_the_settings_of_an_empty_leading_bar_and_drops_empty_bars():
+    merged = merge_pages([score(1), page_with_leading_settings_bar()])
+    root = ET.fromstring(merged)
+    bars = root.find("part").findall("measure")
+    assert [m.get("number") for m in bars] == ["1", "2"]
+    assert [child.tag for child in bars[1]][:3] == [
+        "attributes",
+        "attributes",
+        "barline",
+    ]
+
+
+def slurred(*kinds: str) -> bytes:
+    notes = "".join(
+        f'<note><rest/><notations><slur type="{kind}" number="1"/></notations></note>'
+        for kind in kinds
+    )
+    return (
+        f'<score-partwise><part-list/><part id="P1"><measure number="1">{notes}</measure>'
+        "</part></score-partwise>"
+    ).encode()
+
+
+def slur_types(xml: bytes) -> list[str]:
+    return [s.get("type") for s in ET.fromstring(xml).iter("slur")]
+
+
+def test_keeps_paired_slurs_and_removes_unpaired_ones():
+    assert slur_types(merge_pages([slurred("start", "stop")])) == ["start", "stop"]
+    assert slur_types(merge_pages([slurred("stop", "start", "stop", "start")])) == [
+        "start",
+        "stop",
+    ]
+
+
+def bars(*durations: int) -> bytes:
+    body = "".join(
+        f'<measure number="{n}"'
+        + (
+            "><attributes><divisions>2</divisions><time><beats>4</beats>"
+            "<beat-type>4</beat-type></time></attributes>"
+            if n == 1
+            else ">"
+        )
+        + f"<note><rest/><duration>{d}</duration></note></measure>"
+        for n, d in enumerate(durations, 1)
+    )
+    return f'<score-partwise><part-list/><part id="P1">{body}</part></score-partwise>'.encode()
+
+
+def test_flags_bars_that_do_not_fill_the_time_signature():
+    assert bar_warnings(bars(8, 8, 8)) == []
+    assert bar_warnings(bars(8, 10, 6, 8)) == [
+        "Staff P1: bars 2, 3 may have been misread (wrong length)."
+    ]

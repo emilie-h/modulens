@@ -15,14 +15,16 @@ from __future__ import annotations
 import subprocess
 import sys
 import tempfile
+import threading
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from pathlib import Path
 
 MAX_BYTES = 20 * 1024 * 1024
 MAX_PAGES = 12
-RENDER_DPI = 300
-PAGE_TIMEOUT_SECONDS = 120
+#: homr shrinks every page to this width before reading it, so rendering larger only wastes time and memory.
+RENDER_WIDTH = 1920
+PAGE_TIMEOUT_SECONDS = 300
 
 
 class PdfError(ValueError):
@@ -41,7 +43,7 @@ def check_upload(data: bytes, max_bytes: int = MAX_BYTES) -> None:
 
 
 def render_pages(
-    data: bytes, directory: Path, max_pages: int = MAX_PAGES, dpi: int = RENDER_DPI
+    data: bytes, directory: Path, max_pages: int = MAX_PAGES, width: int = RENDER_WIDTH
 ) -> list[Path]:
     """Render every page to a PNG in `directory`, in page order."""
     import pypdfium2 as pdfium  # imported late: large, and not needed to test the rest
@@ -58,30 +60,144 @@ def render_pages(
         paths = []
         for number, page in enumerate(document, 1):
             path = directory / f"page{number}.png"
-            page.render(scale=dpi / 72).to_pil().save(path)
+            page.render(scale=width / page.get_width()).to_pil().save(path)
             paths.append(path)
         return paths
     finally:
         document.close()
 
 
-def recognise_with_homr(image: Path, timeout: int = PAGE_TIMEOUT_SECONDS) -> Path:
-    """Run homr on one page image and return the MusicXML file it wrote next to it."""
-    homr = Path(sys.executable).with_name(
-        "homr.exe" if sys.platform == "win32" else "homr"
+def recognise_with_homr(
+    images: list[Path],
+    on_progress: Callable[[int, int], None] = lambda done, total: None,
+    timeout_per_page: int = PAGE_TIMEOUT_SECONDS,
+) -> list[Path]:
+    """
+    Run homr on all page images in one process (loading its models takes a while, so it
+    is done once) and return the MusicXML file written next to each image.
+    """
+    folder = images[0].parent
+    process = subprocess.Popen(
+        [sys.executable, "-m", "app.homr_batch", str(folder)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
     )
+    timer = threading.Timer(timeout_per_page * len(images), process.kill)
+    timer.start()
     try:
-        subprocess.run(
-            [str(homr), str(image)], check=True, timeout=timeout, capture_output=True
-        )
-    except subprocess.TimeoutExpired as error:
-        raise PdfError(f"Reading {image.stem} took too long.") from error
-    except subprocess.CalledProcessError as error:
-        raise PdfError(f"Reading {image.stem} failed.") from error
-    result = image.with_suffix(".musicxml")
-    if not result.exists():
-        raise PdfError(f"No music was found on {image.stem}.")
-    return result
+        done = 0
+        for line in process.stdout:
+            if line.startswith("done "):
+                done += 1
+                on_progress(done, len(images))
+        process.wait()
+    finally:
+        timer.cancel()
+        if process.poll() is None:
+            process.kill()
+    if process.returncode != 0:
+        raise PdfError("The score could not be read, or it took too long.")
+    results = [image.with_suffix(".musicxml") for image in images]
+    for image, result in zip(images, results):
+        if not result.exists():
+            raise PdfError(f"No music was found on {image.stem}.")
+    return results
+
+
+def add_page_lyrics(image: Path, page_xml: bytes) -> bytes:
+    """Read the words on a page and add them to its MusicXML. Without lyrics, return it as is."""
+    import json
+
+    from app.pagelyrics import add_lyrics, read_text
+
+    symbols_file = image.with_suffix(".symbols.json")
+    if not symbols_file.exists():
+        return page_xml
+    boxes, width = read_text(image)
+    root = ET.fromstring(page_xml)
+    symbols = json.loads(symbols_file.read_text(encoding="utf-8"))
+    if add_lyrics(root, symbols, boxes, width) < 0:
+        return page_xml
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def _has_music(measure: ET.Element) -> bool:
+    return any(child.tag in ("note", "backup", "forward") for child in measure)
+
+
+def tidy_part(part: ET.Element) -> None:
+    """
+    Clean up what page-by-page recognition leaves behind.
+
+    - A page that starts with a repeat sign comes out with a bar holding only the clef,
+      key and time. Its settings move into the next bar and the empty bar is dropped.
+    - A bar with nothing in it at all is dropped.
+    - A slur needs a start and a stop. Unpaired ones are removed.
+    """
+    measures = part.findall("measure")
+    for index, measure in enumerate(measures):
+        if _has_music(measure):
+            continue
+        following = measures[index + 1] if index + 1 < len(measures) else None
+        settings = [child for child in measure if child.tag == "attributes"]
+        if following is not None:
+            for position, attributes in enumerate(settings):
+                following.insert(position, attributes)
+        part.remove(measure)
+
+    open_slurs: dict[str, tuple[ET.Element, ET.Element]] = {}
+    unpaired: list[tuple[ET.Element, ET.Element]] = []
+    for notations in part.iter("notations"):
+        for slur in list(notations.findall("slur")):
+            key = slur.get("number", "1")
+            if slur.get("type") == "start":
+                if key in open_slurs:
+                    unpaired.append(open_slurs[key])
+                open_slurs[key] = (notations, slur)
+            elif slur.get("type") == "stop":
+                if key in open_slurs:
+                    del open_slurs[key]
+                else:
+                    unpaired.append((notations, slur))
+    unpaired.extend(open_slurs.values())
+    for notations, slur in unpaired:
+        notations.remove(slur)
+
+
+def bar_warnings(xml: bytes) -> list[str]:
+    """List the bars whose length does not fill the time signature, which are likely misread."""
+    from fractions import Fraction
+
+    root = ET.fromstring(xml)
+    warnings: list[str] = []
+    for part in root.findall("part"):
+        divisions, beats, beat_type = 1, 4, 4
+        wrong: list[int] = []
+        for number, measure in enumerate(part.findall("measure"), 1):
+            divisions = int(measure.findtext("attributes/divisions") or divisions)
+            beats = int(measure.findtext("attributes/time/beats") or beats)
+            beat_type = int(measure.findtext("attributes/time/beat-type") or beat_type)
+            position = longest = 0
+            for element in measure:
+                duration = int(element.findtext("duration") or 0)
+                if element.tag == "backup":
+                    position -= duration
+                elif element.tag == "forward" or (
+                    element.tag == "note" and element.find("chord") is None
+                ):
+                    position += duration
+                longest = max(longest, position)
+            if Fraction(longest, divisions) != Fraction(beats * 4, beat_type):
+                wrong.append(number)
+        if wrong:
+            name = part.get("id", "")
+            bars = ", ".join(str(n) for n in wrong)
+            warnings.append(
+                f"Staff {name}: bars {bars} may have been misread (wrong length)."
+            )
+    return warnings
 
 
 def merge_pages(pages: list[bytes]) -> bytes:
@@ -108,6 +224,7 @@ def merge_pages(pages: list[bytes]) -> bytes:
         for target, source in zip(base_parts, parts):
             target.extend(source.findall("measure"))
     for part in base_parts:
+        tidy_part(part)
         for number, measure in enumerate(part.findall("measure"), 1):
             measure.set("number", str(number))
     return ET.tostring(base, encoding="utf-8", xml_declaration=True)
@@ -116,11 +233,21 @@ def merge_pages(pages: list[bytes]) -> bytes:
 def pdf_to_musicxml(
     data: bytes,
     render: Callable[[bytes, Path], list[Path]] = render_pages,
-    recognise: Callable[[Path], Path] = recognise_with_homr,
+    recognise: Callable[..., list[Path]] = recognise_with_homr,
+    annotate: Callable[[Path, bytes], bytes] = add_page_lyrics,
+    on_progress: Callable[[int, int], None] = lambda done, total: None,
 ) -> bytes:
-    """Check the PDF, read every page and return one MusicXML document."""
+    """
+    Check the PDF, read every page and return one MusicXML document.
+
+    `on_progress(done, total)` is called after each page is recognised.
+    """
     check_upload(data)
     with tempfile.TemporaryDirectory(prefix="modulens-pdf-") as name:
-        directory = Path(name)
-        images = render(data, directory)
-        return merge_pages([recognise(image).read_bytes() for image in images])
+        images = render(data, Path(name))
+        results = recognise(images, on_progress)
+        pages = [
+            annotate(image, result.read_bytes())
+            for image, result in zip(images, results)
+        ]
+        return merge_pages(pages)
