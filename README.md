@@ -34,52 +34,6 @@ instrument presets, and the full landing page.
 - Tablature fret numbers are not updated, and guitar chord diagrams are removed (both with a warning).
 - Custom key signatures and microtones are left unchanged (with a warning).
 
-## Deploy to AWS
-
-The built app is static files, so it needs no server: a private S3 bucket behind CloudFront.
-GitHub Actions (`.github/workflows/ci.yml`) tests every pull request, and each push to `main`
-also deploys, once the setup below is done. GitHub signs in to AWS with short-lived OIDC
-credentials, so no AWS keys are stored in GitHub.
-
-One-time setup:
-
-1. Create the AWS resources. In the AWS console, pick a region, such as Frankfurt
-   (`eu-central-1`). Open **CloudFormation** and go through its four screens:
-
-   - **Step 1, Create stack:** choose **Create stack > With new resources (standard)**. Keep
-     **Choose an existing template**, select **Upload a template file**, pick `infra/hosting.yml`,
-     and choose **Next**.
-   - **Step 2, Specify stack details:** set **Stack name** to `modulens`. Under **Parameters**,
-     keep the defaults. The exception: if **IAM > Identity providers** already lists
-     `token.actions.githubusercontent.com`, set `CreateOidcProvider` to `false`. Choose **Next**.
-   - **Step 3, Configure stack options:** keep the defaults. At the bottom, under
-     **Capabilities**, tick the box acknowledging that the template may create IAM resources.
-     Choose **Next**.
-   - **Step 4, Review and create:** check the settings and choose **Submit**.
-
-   Wait until the stack status is `CREATE_COMPLETE`. This takes a few minutes.
-2. In GitHub, under **Settings > Environments**, create `production`. Under **Deployment branches
-   and tags**, allow only `main`. AWS trusts any job in this environment, so this rule is what
-   keeps other branches from deploying.
-3. Under **Settings > Secrets and variables > Actions > Variables**, add these repository
-   variables, using the stack's **Outputs** tab:
-
-   | Variable | Value |
-   | --- | --- |
-   | `AWS_REGION` | the region from step 1 |
-   | `AWS_ROLE_ARN` | `DeployRoleArn` | 
-   | `SITE_BUCKET` | `BucketName` |
-   | `SITE_URL` | `SiteUrl` |
-
-4. Under **Actions > CI**, choose **Run workflow** on `main`. The site shows an error until this
-   first deploy. The job fails if the live site lacks the Content Security Policy, but by then
-   the new files are already uploaded.
-
-`GitHubSubject` in the template names this repository by its names and numeric IDs. Change it for
-a fork, or after renaming or transferring the repository.
-
-To roll back, revert the commit and push. Old files under `assets/` stay in the bucket.
-
 ## Security
 
 Score files are treated as untrusted.
@@ -102,9 +56,27 @@ dependencies. `server/` and `spike/` are not part of the app and were not securi
 ## Checks
 
 ```powershell
-npm test         # unit tests
-npm run build    # type check and production build
+npm test            # unit tests
+npm run typecheck   # type check only
+npm run build       # type check and production build
 ```
+
+### Security checks
+
+`.github/workflows/security.yml` runs on pull requests, on `main`, and every Monday:
+
+| Check | Tool |
+| --- | --- |
+| Code analysis (SAST) | CodeQL for TypeScript and Python |
+| Secrets in the history | gitleaks |
+| Vulnerable dependencies | `npm audit` (in CI), `pip-audit`, dependency review on pull requests |
+| Template misconfiguration | Checkov and `cfn-lint` on `infra/hosting.yml` |
+| Running site (DAST) | OWASP ZAP baseline scan of the production build, and weekly of the live site |
+| Parts list | CycloneDX SBOM, saved as a workflow artifact |
+
+ZAP rules are in `.zap/rules.tsv`. In GitHub, also turn on secret scanning with push
+protection and Dependabot alerts, and require the `web`, `server`, `infra`, CodeQL and ZAP
+checks on `main` under **Settings > Branches**.
 
 With the dev server running, the browser test needs a Chromium-based browser:
 
