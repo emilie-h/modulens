@@ -1,4 +1,12 @@
-from app.lyrics import Syllable, TextBox, VoiceNote, align, lyric_lines, place_lyrics, split_box
+from app.lyrics import (
+    Syllable,
+    TextBox,
+    VoiceNote,
+    align,
+    lyric_lines,
+    place_lyrics,
+    split_box,
+)
 
 WIDTH = 1000
 
@@ -23,13 +31,22 @@ def test_drops_verse_numbers_but_keeps_the_word():
 
 
 def test_groups_two_verses_and_ignores_text_outside_the_band():
-    boxes = [box("two", 50, top=130), box("one", 50, top=100), box("title", 50, top=10), box("88", 90)]
+    boxes = [
+        box("two", 50, top=130),
+        box("one", 50, top=100),
+        box("title", 50, top=10),
+        box("88", 90),
+    ]
     lines = lyric_lines(boxes, 90, 170, WIDTH)
     assert [[s.text for s in line] for line in lines] == [["one"], ["two"]]
 
 
 def test_alignment_keeps_order_and_skips_tied_notes():
-    notes = [VoiceNote(100, 0), VoiceNote(150, 0, tie_continuation=True), VoiceNote(200, 0)]
+    notes = [
+        VoiceNote(100, 0),
+        VoiceNote(150, 0, tie_continuation=True),
+        VoiceNote(200, 0),
+    ]
     placed = align([Syllable("a", 110), Syllable("b", 160)], notes, WIDTH)
     assert [(i, s.text) for i, s in placed] == [(0, "a"), (2, "b")]
 
@@ -49,4 +66,8 @@ def test_places_each_system_separately():
     systems = [[VoiceNote(100, 100)], [VoiceNote(100, 500)], []]
     boxes = [box("first", 80, top=130), box("second", 80, top=530)]
     placed = place_lyrics(systems, [250, 650, 0], boxes, WIDTH)
-    assert [[p.syllable.text for p in system] for system in placed] == [["first"], ["second"], []]
+    assert [[p.syllable.text for p in system] for system in placed] == [
+        ["first"],
+        ["second"],
+        [],
+    ]
