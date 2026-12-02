@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import queue
 import re
 import secrets
@@ -30,6 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from app.pdf import MAX_BYTES, PdfError, bar_warnings, pdf_to_musicxml
 
+LOG = logging.getLogger("modulens")
 JOB_LIFETIME_SECONDS = 15 * 60
 MAX_JOBS = 20
 DEFAULT_ORIGINS = ("http://localhost:5173", "http://localhost:4173")
@@ -97,7 +99,10 @@ class Jobs:
                 job.status = "done"
             except PdfError as error:
                 job.error, job.status = str(error), "error"
-            except Exception:  # noqa: BLE001 - never show internal details to the caller
+            except Exception:
+                LOG.exception(
+                    "conversion failed"
+                )  # the log has the details, the user does not
                 job.error, job.status = "The score could not be read.", "error"
 
 
@@ -210,6 +215,9 @@ def main() -> None:
         "--origin", action="append", help="allowed web app origin (repeatable)"
     )
     args = parser.parse_args()
+    logging.basicConfig(
+        level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+    )
     origins = tuple(args.origin) if args.origin else DEFAULT_ORIGINS
     server = make_server(args.host, args.port, Jobs(), origins)
     print(

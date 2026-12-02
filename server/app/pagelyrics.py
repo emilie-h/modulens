@@ -320,7 +320,7 @@ def _engine() -> Any:
     """The OCR engine takes about 15 seconds to load, so it is built once per process."""
     from rapidocr import RapidOCR
 
-    return RapidOCR()
+    return RapidOCR(params={"Global.log_level": "warning"})
 
 
 def read_text(image: Path) -> tuple[list[TextBox], float]:
