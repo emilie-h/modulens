@@ -53,6 +53,36 @@ Score files are treated as untrusted.
 Tests for hostile files are in `web/src/core/security.test.ts`. Run `npm audit` after changing
 dependencies. `server/` and `spike/` are not part of the app and were not security reviewed.
 
+## PDF recognition service
+
+`server/` turns a PDF score into MusicXML (notes with homr, lyrics with OCR). It is not
+connected to the web app yet. Recognition is slow and needs memory: about 20 to 40 seconds and
+1.7 GB per page when memory is free, much more when the machine is swapping.
+
+```powershell
+cd server
+.venv\Scripts\python scripts\pdf_to_musicxml.py score.pdf out.musicxml   # try it, prints timings
+.venv\Scripts\python -m app.api --port 8000                              # local server, localhost only
+docker build -t modulens-server server                                    # production image
+docker run --rm -p 8000:8000 --memory 3g modulens-server
+```
+
+The production service (`app/service.py`, FastAPI) limits uploads per address, caps the upload
+size, sends security headers and hides internal errors. Settings are environment variables:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `MODULENS_ORIGINS` | the local dev origins | Web app origins allowed to call it, comma separated |
+| `MODULENS_MAX_UPLOAD_MB` | 20 | Largest PDF |
+| `MODULENS_UPLOADS_PER_HOUR` | 6 | Uploads per address per hour |
+| `MODULENS_REQUESTS_PER_MINUTE` | 120 | All requests per address per minute |
+| `MODULENS_MAX_JOBS` | 20 | Jobs kept at once, beyond that it answers 503 |
+| `MODULENS_TRUST_PROXY` | false | Set to `true` only behind your own proxy, which must add `X-Forwarded-For` |
+| `MODULENS_SOURCE_URL` | this repository | What `GET /source` points to |
+
+It runs one worker and keeps jobs in memory, so run one copy. Put a proxy with HTTPS in front.
+homr is AGPL-3.0, see `server/NOTICE.md` before putting this online.
+
 ## Checks
 
 ```powershell

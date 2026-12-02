@@ -96,6 +96,22 @@ jobs:
       - run: python -m pip install cfn-lint
       - run: cfn-lint infra/hosting.yml
 
+  # Builds the recognition service image and checks that it starts. Nothing is published.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build --tag modulens-server server
+      - name: Start the service and check it answers
+        run: |
+          docker run --detach --name service --publish 8000:8000 modulens-server
+          curl --silent --show-error --fail --retry 30 --retry-delay 2 --retry-connrefused http://127.0.0.1:8000/healthz
+          curl --silent --show-error --fail http://127.0.0.1:8000/source
+      - name: Show the logs if it failed
+        if: failure()
+        run: docker logs service
+
   deploy:
     needs: [web, server, infra]
     # Only the main branch of the real repository deploys, never a pull request or a fork.
