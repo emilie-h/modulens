@@ -1,0 +1,4 @@
+# What the production service needs. Top-level pins only; the container build resolves the rest.
+homr[cpu]==0.7.1
+fastapi==0.165.0
+uvicorn==0.55.0

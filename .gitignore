@@ -15,3 +15,7 @@ music-sheets-examples/
 spike/out/
 
 design/
+
+# Output of server/scripts/pdf_to_musicxml.py on local scores
+server/*.musicxml
+*.symbols.json

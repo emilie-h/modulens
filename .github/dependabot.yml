@@ -21,3 +21,7 @@ updates:
     groups:
       actions:
         patterns: ['*']
+  - package-ecosystem: docker
+    directory: /server
+    schedule:
+      interval: weekly
