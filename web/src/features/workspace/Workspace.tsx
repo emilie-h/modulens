@@ -8,11 +8,19 @@ import {
   transposeKey,
   type Direction,
 } from '../../core/transpose/interval'
+import { DownloadPanel } from '../export/DownloadPanel'
 import { ScorePreview } from './ScorePreview'
 
 const TARGET_KEYS = [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, -7]
 
-export function Workspace({ score, onClose }: { score: ScoreDocument; onClose: () => void }) {
+interface Props {
+  score: ScoreDocument
+  /** Things to check from reading the file, such as bars a PDF reader may have got wrong. */
+  notes: string[]
+  onClose: () => void
+}
+
+export function Workspace({ score, notes, onClose }: Props) {
   const { info } = score
   const [method, setMethod] = useState<'key' | 'semitones'>('key')
   const [targetKey, setTargetKey] = useState(info.fifths)
@@ -40,20 +48,15 @@ export function Workspace({ score, onClose }: { score: ScoreDocument; onClose: (
   const unchanged = steps === 0 && distance === 0
   const newKey = transposeKey(info.fifths, interval)
 
-  function download(bytes: BlobPart, extension: string, type: string) {
-    const base = score.fileName.replace(/\.[^.]+$/, '')
-    const suffix = unchanged ? '' : ` (${keyName(newKey, info.mode)})`
-    const url = URL.createObjectURL(new Blob([bytes], { type }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `${base}${suffix}${extension}`.replaceAll('♯', '#').replaceAll('♭', 'b')
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
+  const baseName = `${score.fileName.replace(/\.[^.]+$/, '')}${
+    unchanged ? '' : ` (${keyName(newKey, info.mode)})`
+  }`
+    .replaceAll('♯', '#')
+    .replaceAll('♭', 'b')
 
   return (
     <main className="mx-auto grid w-full max-w-6xl gap-6 px-4 py-8 lg:grid-cols-[20rem_1fr]">
-      <aside className="space-y-5 self-start rounded-3xl bg-panel p-5 lg:sticky lg:top-4">
+      <aside className="space-y-5 self-start rounded-3xl bg-panel p-5 lg:sticky lg:top-20">
         <div>
           <h1 className="text-xl font-semibold break-words">{info.title ?? score.fileName}</h1>
           <p className="mt-1 text-sm text-muted">
@@ -112,40 +115,15 @@ export function Workspace({ score, onClose }: { score: ScoreDocument; onClose: (
           )}
         </p>
 
-        {result && result.warnings.length > 0 && (
-          <ul className="space-y-1 rounded-xl bg-amber-400/10 p-3 text-sm text-amber-200">
-            {result.warnings.map((warning) => (
+        {result && notes.length + result.warnings.length > 0 && (
+          <ul className="max-h-48 space-y-1 overflow-y-auto rounded-xl bg-amber-400/10 p-3 text-sm text-amber-200">
+            {[...notes, ...result.warnings].map((warning) => (
               <li key={warning}>{warning}</li>
             ))}
           </ul>
         )}
 
-        {result?.museScore && (
-          <button
-            type="button"
-            className="primary-button w-full"
-            onClick={() =>
-              download(
-                result.museScore!.bytes as Uint8Array<ArrayBuffer>,
-                result.museScore!.extension,
-                'application/octet-stream',
-              )
-            }
-          >
-            Download MuseScore
-          </button>
-        )}
-        <button
-          type="button"
-          className={`${result?.museScore ? 'ghost-button' : 'primary-button'} w-full`}
-          disabled={!result}
-          onClick={() =>
-            result &&
-            download(result.musicXml, '.musicxml', 'application/vnd.recordare.musicxml+xml')
-          }
-        >
-          Download MusicXML
-        </button>
+        <DownloadPanel score={result} baseName={baseName} />
         <button type="button" className="ghost-button w-full" onClick={onClose}>
           Open another file
         </button>

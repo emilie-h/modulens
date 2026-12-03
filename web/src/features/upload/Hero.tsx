@@ -1,6 +1,9 @@
 import { useRef } from 'react'
 import { SUPPORTED_EXTENSIONS } from '../../core/document'
+import { PDF_SERVICE } from '../../core/pdfService'
 import { Playhead } from './Playhead'
+
+const ACCEPTED = PDF_SERVICE ? ['.pdf', ...SUPPORTED_EXTENSIONS] : SUPPORTED_EXTENSIONS
 
 interface Props {
   dragging: boolean
@@ -12,17 +15,19 @@ export function Hero({ dragging, onFile, onSample }: Props) {
   const input = useRef<HTMLInputElement>(null)
 
   return (
-    <div className={`hero ${dragging ? 'ring-4 ring-accent ring-inset' : ''}`}>
+    <div className="hero">
       <Playhead />
-      <div className="relative mx-auto max-w-4xl px-5 pt-20 text-center sm:pt-28">
+      <div className="relative mx-auto max-w-4xl px-5 pt-10 text-center sm:pt-14">
         <h1 className="text-5xl leading-[1.05] font-extrabold tracking-tight text-balance sm:text-7xl lg:text-8xl">
           Play every score{' '}
           <span className="block">
             in <span className="text-accent">any key.</span>
           </span>
         </h1>
-        <p className="mx-auto mt-7 max-w-2xl text-lg text-muted sm:text-2xl">
-          Transpose MuseScore and MusicXML files in your browser.
+        <p className="mx-auto mt-6 max-w-2xl text-lg text-muted sm:text-2xl">
+          {PDF_SERVICE
+            ? 'Transpose PDF, MuseScore and MusicXML scores.'
+            : 'Transpose MuseScore and MusicXML files in your browser.'}
         </p>
         <input
           ref={input}
@@ -30,30 +35,46 @@ export function Hero({ dragging, onFile, onSample }: Props) {
           className="sr-only"
           tabIndex={-1}
           aria-label="Choose a score file"
-          accept={SUPPORTED_EXTENSIONS.join(',')}
+          accept={ACCEPTED.join(',')}
           onChange={(e) => {
             const file = e.target.files?.[0]
             if (file) onFile(file)
             e.target.value = ''
           }}
         />
-        <div className="mt-10 flex flex-wrap items-center justify-center gap-4">
-          <button
-            type="button"
-            className="primary-button px-10 py-5 text-lg"
-            onClick={() => input.current?.click()}
-          >
-            Upload a score <span aria-hidden="true" className="ml-2">↑</span>
+        {/* Clicking the zone opens the file picker; the button below does it for keyboards. */}
+        <div
+          data-testid="drop-zone"
+          data-dragging={dragging}
+          className="drop-zone mt-9"
+          onClick={() => input.current?.click()}
+        >
+          <span aria-hidden="true" className="drop-icon">
+            ↑
+          </span>
+          <p className="mt-3 text-xl font-semibold sm:text-2xl">
+            {dragging ? 'Drop to open this score' : 'Drag and drop your score here'}
+          </p>
+          <p className="mt-1 text-sm text-muted">or click to choose a file</p>
+          <p className="mt-5 text-sm text-muted/80">
+            {PDF_SERVICE
+              ? '.pdf (up to 20 MB and 12 pages), .mscz, .mscx, .musicxml, .mxl or .xml (up to 10 MB)'
+              : '.mscz, .mscx, .musicxml, .mxl or .xml, up to 10 MB. No PDF yet.'}
+          </p>
+        </div>
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          <button type="button" className="primary-button px-8 py-4" onClick={() => input.current?.click()}>
+            Upload a score
           </button>
-          <button type="button" className="ghost-button px-10 py-5 text-lg font-semibold" onClick={onSample}>
+          <button type="button" className="ghost-button px-8 py-4 font-semibold" onClick={onSample}>
             Try the sample <span aria-hidden="true" className="ml-2">→</span>
           </button>
         </div>
-        <p className="mt-5 text-sm text-muted/80">
-          {dragging
-            ? 'Drop to open this score'
-            : 'Or drop a file anywhere: .mscz, .mscx, .musicxml, .mxl or .xml, up to 10 MB. No PDF yet.'}
-        </p>
+        {PDF_SERVICE && (
+          <p className="mt-3 text-sm text-muted/80">
+            PDFs are sent to the recognition service to be read. Other files stay on your device.
+          </p>
+        )}
       </div>
     </div>
   )

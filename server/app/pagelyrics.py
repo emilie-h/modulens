@@ -8,6 +8,11 @@ The notes of the voice staff are matched to the MusicXML by order: the n-th reco
 note is the n-th pitched note of the first part (chord members included). If the counts
 differ the page is left alone rather than risking words on the wrong notes.
 
+A piano staff (two staves in one part) is not a voice, so such a page is left as it is,
+and notes are only ever removed from a page on which lyrics were found.
+
+The title of the score is read from the top of the first page.
+
 Guitar chord diagrams above the staff are read as rows of notes. They are found by their
 distance from the staff, left out of the lyrics, and removed from the MusicXML, which also
 puts the bar lengths right again.
@@ -22,10 +27,14 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
-from app.lyrics import Placement, TextBox, VoiceNote, place_lyrics
+from app.lyrics import MIN_CONFIDENCE, Placement, TextBox, VoiceNote, place_lyrics
 
 Symbols = list[list[dict[str, Any]]]
 
+#: Smallest height of a title, as a fraction of the page width.
+TITLE_HEIGHT = 0.025
+#: Lines almost as tall as the tallest one. The highest of them is the title.
+TITLE_RIVALS = 0.85
 #: Fallback gap below the voice, as a fraction of the page width, when no staff lies underneath.
 NO_STAFF_BELOW = 0.12
 #: How far a real note may sit from the middle of its staff (ledger lines included),
@@ -195,15 +204,21 @@ def _retime(measure: ET.Element, onsets: dict[ET.Element, int]) -> None:
     """
     Write a bar again, voice by voice, with new backup and forward steps.
 
-    After notes are removed the old steps no longer lead to the right place, so each
-    remaining note is put back at the time it had before.
+    Each note is put back at the time it had before. Other elements, such as dynamics,
+    stay in front of the note they preceded.
     """
     children = list(measure)
     timed = [i for i, child in enumerate(children) if child.tag in _TIMED]
     if not timed:
         return
     first, last = timed[0], timed[-1]
-    untimed = [c for c in children[first : last + 1] if c.tag not in _TIMED]
+    before: dict[ET.Element, list[ET.Element]] = {}
+    waiting: list[ET.Element] = []
+    for child in children[first : last + 1]:
+        if child.tag == "note":
+            before[child], waiting = waiting, []
+        elif child.tag not in _TIMED:
+            waiting.append(child)
     voices: dict[str | None, list[ET.Element]] = {}
     for child in children[first : last + 1]:
         if child.tag == "note":
@@ -220,13 +235,33 @@ def _retime(measure: ET.Element, onsets: dict[ET.Element, int]) -> None:
                 start = onsets[note]
                 if start > cursor:
                     body.append(_timing("forward", start - cursor, voice))
+                body.extend(before[note])
                 body.append(note)
                 cursor = start + _duration(note)
             else:
+                body.extend(before[note])
                 body.append(note)
     for child in children:
         measure.remove(child)
-    measure.extend(children[:first] + untimed + body + children[last + 1 :])
+    measure.extend(children[:first] + body + waiting + children[last + 1 :])
+
+
+def group_voices(measure: ET.Element) -> None:
+    """
+    Write each voice of a bar in one run.
+
+    The recogniser jumps between voices and staves note by note. That is valid MusicXML,
+    but the score viewer then puts notes on the wrong beat.
+    """
+    onsets = _onsets(measure)
+    ends: dict[str | None, int] = {}
+    for note, start in onsets.items():
+        if note.find("chord") is None:
+            voice = note.findtext("voice")
+            if start < ends.get(voice, 0):
+                return  # notes of one voice overlap: moving them would change the timing
+            ends[voice] = start + _duration(note)
+    _retime(measure, onsets)
 
 
 def _remove_notes(part: ET.Element, notes: list[ET.Element]) -> None:
@@ -257,6 +292,43 @@ def _remove_notes(part: ET.Element, notes: list[ET.Element]) -> None:
         _retime(measure, onsets[measure])
 
 
+def _has_two_staves(part: ET.Element) -> bool:
+    return any((s.text or "").strip() not in ("", "1") for s in part.iter("staves"))
+
+
+def find_title(symbols: Symbols, boxes: list[TextBox], width: float) -> str:
+    """The largest centred line of text above the music, or "" when there is none."""
+    music = [s["xy"][1] for staff in symbols for s in staff if s["xy"]]
+    if not music:
+        return ""
+    top = min(music)
+    lines = [
+        box
+        for box in boxes
+        if box.bottom < top
+        and box.confidence >= MIN_CONFIDENCE
+        and box.bottom - box.top >= TITLE_HEIGHT * width
+        and 0.25 * width <= (box.left + box.right) / 2 <= 0.75 * width
+        and sum(c.isalpha() for c in box.text) >= 2
+    ]
+    if not lines:
+        return ""
+    tallest = max(box.bottom - box.top for box in lines)
+    rivals = [b for b in lines if b.bottom - b.top >= TITLE_RIVALS * tallest]
+    return min(rivals, key=lambda box: box.top).text.strip()
+
+
+def set_title(root: ET.Element, title: str) -> None:
+    work = root.find("work")
+    if work is None:
+        work = ET.Element("work")
+        root.insert(0, work)
+    element = work.find("work-title")
+    if element is None:
+        element = ET.SubElement(work, "work-title")
+    element.text = title
+
+
 def add_lyrics(
     root: ET.Element, symbols: Symbols, boxes: list[TextBox], width: float
 ) -> int:
@@ -265,8 +337,9 @@ def add_lyrics(
     Returns how many lyrics were added, or -1 when the page does not match the recognition.
     """
     parts = root.findall("part")
-    if not parts or not symbols:
+    if not parts or not symbols or _has_two_staves(parts[0]):
         return -1
+    boxes = [box for box in boxes if re.search(r"[A-Za-z]", box.text)]
     voice = symbols[0]
     systems = split_systems(voice)
     xml_notes = pitched_notes(parts[0])
@@ -311,6 +384,8 @@ def add_lyrics(
                 ET.SubElement(lyric, "syllabic").text = kinds[placement.note_index]
                 ET.SubElement(lyric, "text").text = placement.syllable.text
                 added += 1
+    if not added:  # without words this is no song, and "strays" are likely real notes
+        return 0
     _remove_notes(parts[0], [xml_notes[target[i]] for i in sorted(strays)])
     return added
 
@@ -340,6 +415,6 @@ def read_text(image: Path) -> tuple[list[TextBox], float]:
             float(score),
         )
         for box, text, score in zip(found.boxes, found.txts, found.scores)
-        if re.search(r"[A-Za-z]", text)
+        if any(c.isalpha() for c in text)
     ]
     return boxes, width

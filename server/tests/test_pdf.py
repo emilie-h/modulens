@@ -95,7 +95,7 @@ def test_pipeline_reads_every_page_in_order_reports_progress_and_cleans_up():
         lambda done, total: progress.append((done, total)),
     )
     assert numbers(merged) == ["1", "2", "3", "4", "5"]
-    assert progress == [(1, 2), (2, 2)]
+    assert progress == [(0, 2), (1, 2), (2, 2)]
     assert not seen[0].exists()
 
 
@@ -173,3 +173,24 @@ def test_flags_bars_that_do_not_fill_the_time_signature():
     assert bar_warnings(bars(8, 10, 6, 8)) == [
         "Staff P1: bars 2, 3 may have been misread (wrong length)."
     ]
+
+
+def test_writes_each_voice_in_one_run_without_moving_any_note():
+    def note(step, voice):
+        return f"<note><pitch><step>{step}</step></pitch><duration>1</duration><voice>{voice}</voice></note>"
+
+    back = "<backup><duration>1</duration></backup>"
+    # two voices written in turns, with a dynamic in front of the second note of voice 1
+    bar = note("C", 1) + back + note("E", 5) + "<direction/>" + note("D", 1)
+    xml = f'<score-partwise><part-list/><part id="P1"><measure>{bar}</measure></part></score-partwise>'
+    measure = ET.fromstring(merge_pages([xml.encode()])).find("part/measure")
+    assert [c.findtext("pitch/step") or c.tag for c in measure] == [
+        "C",
+        "direction",
+        "D",
+        "backup",
+        "E",
+    ]
+    assert measure.findtext("backup/duration") == "2"
+    # E started with C, and still does
+    assert measure.find("forward") is None
