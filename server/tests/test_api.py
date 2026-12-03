@@ -143,3 +143,24 @@ def test_reports_progress_while_reading_pages(serve):
         time.sleep(0.02)
     assert (status["page"], status["pages"]) == (2, 6)
     release.set()
+
+
+def test_a_job_expires_after_it_finishes_not_while_it_runs():
+    release = threading.Event()
+
+    def slow(pdf, on_progress):
+        release.wait(5)
+        return b"<x/>"
+
+    jobs = Jobs(slow, lifetime=0.05)
+    job_id = jobs.submit(b"%PDF-1")
+    time.sleep(0.2)  # longer than the lifetime
+    job = jobs.get(job_id)
+    assert job is not None
+    release.set()
+    for _ in range(200):
+        if job.finished is not None:
+            break
+        time.sleep(0.01)
+    time.sleep(0.2)
+    assert jobs.get(job_id) is None

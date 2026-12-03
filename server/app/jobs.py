@@ -1,8 +1,8 @@
 """Background conversion jobs, shared by the local server (api.py) and the production one.
 
-Recognition takes about 20 seconds a page and the recogniser needs about 1.7 GB, so jobs
-run one at a time on a single background thread. Jobs live in memory and expire, so this
-suits one server process. Several replicas would need a shared queue and store.
+Recognition takes 20 seconds a page or much more, and the recogniser needs about 1.7 GB, so
+jobs run one at a time on a single background thread. Jobs live in memory and expire once
+finished, so this suits one server process. Several replicas would need a shared queue and store.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ class Job:
         self.error = ""
         self.warnings: list[str] = []
         self.result = b""
-        self.created = time.monotonic()
+        self.finished: float | None = None
 
 
 class Jobs:
@@ -67,8 +67,11 @@ class Jobs:
 
     def _expire(self) -> None:
         now = time.monotonic()
+        # Only finished jobs expire: a long score can take longer than the lifetime.
         for job_id in [
-            i for i, j in self._jobs.items() if now - j.created > self._lifetime
+            i
+            for i, j in self._jobs.items()
+            if j.finished is not None and now - j.finished > self._lifetime
         ]:
             del self._jobs[job_id]
 
@@ -79,6 +82,7 @@ class Jobs:
             if job is None:
                 continue
             job.status = "running"
+            status = "error"
 
             def progress(done: int, total: int, job: Job = job) -> None:
                 job.pages_done, job.pages_total = done, total
@@ -86,11 +90,14 @@ class Jobs:
             try:
                 job.result = self._convert(pdf, on_progress=progress)
                 job.warnings = bar_warnings(job.result)
-                job.status = "done"
+                status = "done"
             except PdfError as error:
-                job.error, job.status = str(error), "error"
+                job.error = str(error)
             except Exception:
                 LOG.exception(
                     "conversion failed"
                 )  # the log has the details, the user does not
-                job.error, job.status = "The score could not be read.", "error"
+                job.error = "The score could not be read."
+            # The time is set first, so a job never looks finished without one.
+            job.finished = time.monotonic()
+            job.status = status

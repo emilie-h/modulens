@@ -142,6 +142,28 @@ body {
   .primary-button {
     @apply cursor-pointer rounded-2xl bg-accent-deep px-6 py-3 font-semibold text-white transition hover:brightness-115 disabled:cursor-default disabled:opacity-50;
   }
+  /* Where to drop a file on the start page. */
+  .drop-zone {
+    @apply mx-auto max-w-2xl cursor-pointer rounded-3xl border-2 border-dashed border-accent/50 bg-panel/60 px-5 py-8 transition hover:border-accent;
+  }
+  .drop-zone[data-dragging='true'] {
+    @apply scale-[1.02] border-solid border-accent bg-accent/20;
+  }
+  .drop-icon {
+    @apply mx-auto flex size-14 items-center justify-center rounded-2xl bg-accent/15 text-3xl text-accent;
+  }
+  .progress {
+    @apply block h-3 w-full appearance-none overflow-hidden rounded-full border-0 bg-white/10;
+  }
+  .progress::-webkit-progress-bar {
+    @apply bg-transparent;
+  }
+  .progress::-webkit-progress-value {
+    @apply rounded-full bg-accent transition-[width] duration-500;
+  }
+  .progress::-moz-progress-bar {
+    @apply rounded-full bg-accent;
+  }
   .chip {
     @apply cursor-pointer rounded-lg px-3 py-2 text-sm font-medium transition;
   }

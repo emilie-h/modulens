@@ -1,11 +1,12 @@
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 
 /*
  * Content Security Policy: the browser only runs and loads the app's own files,
- * and the page cannot send data anywhere (connect-src 'none'). Applied to builds
- * only, because the dev server needs inline scripts to reload code.
+ * and the page cannot send data anywhere (connect-src 'none'), unless the build
+ * names a PDF service. Applied to builds only, because the dev server needs inline
+ * scripts to reload code.
  */
 const CSP = [
   "default-src 'none'",
@@ -29,23 +30,42 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 }
 
-const cspMetaTag: Plugin = {
+/** Lets a policy reach the PDF service the app was built for, and nothing else. */
+function allowService(policy: string, service: string): string {
+  if (!service) return policy
+  const source = service.startsWith('/') ? "'self'" : new URL(service).origin
+  return policy.replace("connect-src 'none'", `connect-src ${source}`)
+}
+
+const cspMetaTag = (policy: string): Plugin => ({
   name: 'csp-meta-tag',
   apply: 'build',
   transformIndexHtml: () => [
     {
       tag: 'meta',
-      attrs: { 'http-equiv': 'Content-Security-Policy', content: CSP },
+      attrs: { 'http-equiv': 'Content-Security-Policy', content: policy },
       injectTo: 'head-prepend',
     },
   ],
-}
+})
 
-export default defineConfig({
-  plugins: [react(), tailwindcss(), cspMetaTag],
-  preview: { headers: SECURITY_HEADERS },
-  worker: { format: 'es' },
-  // Verovio embeds its WebAssembly and is large by nature.
-  optimizeDeps: { exclude: ['verovio'] },
-  build: { chunkSizeWarningLimit: 9000 },
+export default defineConfig(({ mode }) => {
+  const service = loadEnv(mode, import.meta.dirname).VITE_PDF_SERVICE_URL ?? ''
+  const policy = SECURITY_HEADERS['Content-Security-Policy']
+  return {
+    plugins: [react(), tailwindcss(), cspMetaTag(allowService(CSP, service))],
+    // /api reaches the recognition service on this machine: python -m app.api (in server/).
+    server: {
+      proxy: {
+        '/api': { target: 'http://127.0.0.1:8000', rewrite: (path) => path.replace(/^\/api/, '') },
+      },
+    },
+    preview: {
+      headers: { ...SECURITY_HEADERS, 'Content-Security-Policy': allowService(policy, service) },
+    },
+    worker: { format: 'es' },
+    // Verovio embeds its WebAssembly and is large by nature.
+    optimizeDeps: { exclude: ['verovio'] },
+    build: { chunkSizeWarningLimit: 9000 },
+  }
 })

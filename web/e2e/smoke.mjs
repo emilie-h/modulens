@@ -60,6 +60,22 @@ assert.match(saved, /<fifths>-3<\/fifths>/)
 assert.match(saved, /<root-step>E<\/root-step><root-alter>-1<\/root-alter>/)
 assert.equal(download.suggestedFilename(), 'Morning Light (Eb major).musicxml')
 
+// The other formats are made in the browser, so the policy of the build applies to them too.
+for (const [format, name, start] of [
+  ['pdf', 'PDF', '%PDF-'],
+  ['midi', 'MIDI', 'MThd'],
+  ['mxl', 'MXL', 'PK'],
+]) {
+  await page.getByLabel('Download as').selectOption(format)
+  const [file] = await Promise.all([
+    page.waitForEvent('download', { timeout: 60_000 }),
+    page.getByRole('button', { name: `Download ${name}` }).click(),
+  ])
+  const bytes = readFileSync(await file.path())
+  assert.equal(bytes.subarray(0, start.length).toString('latin1'), start)
+  if (format === 'pdf') await file.saveAs(join(shots, 'export.pdf'))
+}
+
 await page.getByRole('button', { name: 'Original' }).click()
 await drawn()
 await shot('3-original')
@@ -79,9 +95,22 @@ async function dropFile(name, text) {
   }
 }
 
-await page.getByRole('button', { name: 'Open another file' }).click()
+// The header leads back to the start page, where the drop zone lights up under a file.
+await page.getByRole('button', { name: 'Back to start', exact: true }).click()
+const zone = page.getByTestId('drop-zone')
+await zone.waitFor()
+const hovering = await page.evaluateHandle(() => {
+  const data = new DataTransfer()
+  data.items.add(new File(['x'], 'a.musicxml'))
+  return data
+})
+await page.dispatchEvent('body', 'dragenter', { dataTransfer: hovering })
+await page.getByText('Drop to open this score').waitFor()
+assert.equal(await zone.getAttribute('data-dragging'), 'true')
+await shot('3b-dragging')
+await page.dispatchEvent('body', 'dragleave', { dataTransfer: hovering })
 await dropFile('scan.pdf', '%PDF-1.7')
-await page.getByRole('alert').filter({ hasText: 'PDF support is not ready' }).waitFor()
+await page.getByRole('alert').filter({ hasText: /PDF support is not ready|PDF service|PDF could not/ }).waitFor()
 await dropFile('broken.musicxml', '<score-partwise><part>')
 await page.getByRole('alert').filter({ hasText: /not valid XML|could not be read/ }).waitFor()
 

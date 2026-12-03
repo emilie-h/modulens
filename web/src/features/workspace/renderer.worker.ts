@@ -1,4 +1,4 @@
-/** Draws score pages with Verovio away from the main thread. */
+/** Draws and exports scores with Verovio away from the main thread. */
 import { VerovioToolkit } from 'verovio/esm'
 import createVerovioModule from 'verovio/wasm'
 
@@ -7,6 +7,14 @@ export interface RenderRequest {
   xml: string
   page: number
 }
+
+/** Asks for a whole score at once. Send it to a worker of its own: it changes the layout. */
+export interface ExportRequest {
+  xml: string
+  export: 'pages' | 'midi'
+}
+
+export type ExportResponse = { pages: string[] } | { midi: string } | { error: true }
 
 export type RenderResponse =
   | { id: number; svg: string; page: number; pageCount: number }
@@ -29,7 +37,25 @@ const toolkit = createVerovioModule().then((module) => {
 
 let loaded = ''
 
-self.onmessage = async ({ data }: MessageEvent<RenderRequest>) => {
+async function exportScore(request: ExportRequest): Promise<ExportResponse> {
+  try {
+    const verovio = await toolkit
+    // Printing wants full pages, with the size written on each picture.
+    verovio.setOptions({ adjustPageHeight: false, svgViewBox: false })
+    if (!verovio.loadData(request.xml)) throw new Error('load failed')
+    if (request.export === 'midi') return { midi: verovio.renderToMIDI() }
+    const count = verovio.getPageCount()
+    return { pages: Array.from({ length: count }, (_, i) => verovio.renderToSVG(i + 1)) }
+  } catch {
+    return { error: true }
+  }
+}
+
+self.onmessage = async ({ data }: MessageEvent<RenderRequest | ExportRequest>) => {
+  if ('export' in data) {
+    self.postMessage(await exportScore(data))
+    return
+  }
   const { id, xml } = data
   try {
     const verovio = await toolkit

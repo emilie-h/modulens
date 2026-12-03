@@ -1,7 +1,7 @@
 import xml.etree.ElementTree as ET
 
 from app.lyrics import TextBox
-from app.pagelyrics import add_lyrics, split_systems
+from app.pagelyrics import add_lyrics, find_title, set_title, split_systems
 
 WIDTH = 1000
 
@@ -129,7 +129,7 @@ def test_removing_the_first_note_of_a_chord_promotes_the_next_one():
     sym = staff_with_dots([100], [200, 200])
     # the recogniser saw: real note, dot, dot (as a chord on the dot)
     sym[0] = [note(100, 100), note(200, 20), note(200, 20), sym[0][-1]]
-    add_lyrics(root, sym, [], WIDTH)
+    add_lyrics(root, sym, [TextBox("la", 90, 110, 130, 150)], WIDTH)
     kept = root.find("part").findall(".//note")
     assert len(kept) == 1
 
@@ -148,3 +148,45 @@ def test_matches_notes_by_pitch_when_a_two_voice_bar_swaps_their_order():
     symbols = [sym("G4"), sym("A5"), sym("C4"), sym("D4")]
     notes = [xml("G", 4), xml("C", 4), xml("A", 5), xml("D", 4)]
     assert match_notes(symbols, notes) == [0, 2, 1, 3]
+
+
+def test_never_removes_notes_from_a_page_without_lyrics():
+    root = page_xml(5, with_rest=False)
+    sym = staff_with_dots([100, 200, 300], [150, 250])  # high notes, but no words
+    assert add_lyrics(root, sym, [], WIDTH) == 0
+    assert len(root.find("part").findall(".//note")) == 5
+
+
+def test_leaves_a_piano_staff_alone():
+    root = page_xml(5, with_rest=False)
+    measure = root.find("part/measure")
+    measure.insert(0, ET.fromstring("<attributes><staves>2</staves></attributes>"))
+    sym = staff_with_dots([100, 200, 300], [150, 250])
+    boxes = [TextBox("cresc", 90, 110, 130, 150)]
+    assert add_lyrics(root, sym, boxes, WIDTH) == -1
+    assert len(root.find("part").findall(".//note")) == 5
+    assert words(root) == []
+
+
+def test_takes_the_highest_of_the_largest_centred_lines_as_the_title():
+    boxes = [
+        TextBox("2", 80, 95, 20, 40),
+        TextBox("「怪獣」Kaiju", 370, 620, 50, 108),
+        TextBox("Opening theme of the anime", 150, 850, 110, 167),
+        TextBox("Composer Name", 800, 980, 120, 142),
+        TextBox("Big text between the staves", 200, 800, 450, 520),
+    ]
+    sym = symbols([100, 200])  # music starts at y = 100
+    sym = [[{**s, "xy": s["xy"] and [s["xy"][0], s["xy"][1] + 200]} for s in sym[0]]]
+    assert find_title(sym, boxes, WIDTH) == "「怪獣」Kaiju"
+    assert find_title(sym, boxes[:1], WIDTH) == ""
+
+
+def test_writes_the_title_into_an_empty_or_missing_work():
+    for xml in (
+        "<score-partwise><work><work-title/></work></score-partwise>",
+        "<score-partwise/>",
+    ):
+        root = ET.fromstring(xml)
+        set_title(root, "Kaiju")
+        assert root.findtext("work/work-title") == "Kaiju"

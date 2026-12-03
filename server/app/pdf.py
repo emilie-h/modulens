@@ -20,6 +20,8 @@ import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from pathlib import Path
 
+from app.pagelyrics import group_voices
+
 MAX_BYTES = 20 * 1024 * 1024
 MAX_PAGES = 12
 #: homr shrinks every page to this width before reading it, so rendering larger only wastes time and memory.
@@ -107,10 +109,10 @@ def recognise_with_homr(
 
 
 def add_page_lyrics(image: Path, page_xml: bytes) -> bytes:
-    """Read the words on a page and add them to its MusicXML. Without lyrics, return it as is."""
+    """Add the words of a page to its MusicXML: the lyrics, and on page 1 the title."""
     import json
 
-    from app.pagelyrics import add_lyrics, read_text
+    from app.pagelyrics import add_lyrics, find_title, read_text, set_title
 
     symbols_file = image.with_suffix(".symbols.json")
     if not symbols_file.exists():
@@ -118,7 +120,11 @@ def add_page_lyrics(image: Path, page_xml: bytes) -> bytes:
     boxes, width = read_text(image)
     root = ET.fromstring(page_xml)
     symbols = json.loads(symbols_file.read_text(encoding="utf-8"))
-    if add_lyrics(root, symbols, boxes, width) < 0:
+    changed = add_lyrics(root, symbols, boxes, width) > 0
+    title = find_title(symbols, boxes, width) if image.stem == "page1" else ""
+    if title:
+        set_title(root, title)
+    if not (changed or title):
         return page_xml
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
@@ -135,6 +141,7 @@ def tidy_part(part: ET.Element) -> None:
       key and time. Its settings move into the next bar and the empty bar is dropped.
     - A bar with nothing in it at all is dropped.
     - A slur needs a start and a stop. Unpaired ones are removed.
+    - Notes are written voice by voice, so that they are drawn on the right beat.
     """
     measures = part.findall("measure")
     for index, measure in enumerate(measures):
@@ -226,6 +233,7 @@ def merge_pages(pages: list[bytes]) -> bytes:
     for part in base_parts:
         tidy_part(part)
         for number, measure in enumerate(part.findall("measure"), 1):
+            group_voices(measure)
             measure.set("number", str(number))
     return ET.tostring(base, encoding="utf-8", xml_declaration=True)
 
@@ -240,11 +248,13 @@ def pdf_to_musicxml(
     """
     Check the PDF, read every page and return one MusicXML document.
 
-    `on_progress(done, total)` is called after each page is recognised.
+    `on_progress(done, total)` is called once the pages are counted, with done = 0, and
+    again after each page is recognised.
     """
     check_upload(data)
     with tempfile.TemporaryDirectory(prefix="modulens-pdf-") as name:
         images = render(data, Path(name))
+        on_progress(0, len(images))
         results = recognise(images, on_progress)
         pages = [
             annotate(image, result.read_bytes())
