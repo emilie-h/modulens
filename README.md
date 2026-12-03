@@ -97,6 +97,8 @@ size, sends security headers and hides internal errors. Settings are environment
 | `MODULENS_TRUST_PROXY` | false | Set to `true` only behind your own proxy, which must add `X-Forwarded-For` |
 | `MODULENS_SOURCE_URL` | this repository | What `GET /source` points to |
 
+To test it on AWS, reachable only from your own address, see [infra/pdf-server](infra/pdf-server/README.md) (Terraform).
+
 It runs one worker and keeps jobs in memory, so run one copy. Put a proxy with HTTPS in front.
 homr is AGPL-3.0, see `server/NOTICE.md` before putting this online.
 
