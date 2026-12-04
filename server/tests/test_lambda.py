@@ -2,8 +2,9 @@
 
 import json
 
-from app.cloud_store import Store, result_key, upload_key
+from app.cloud_store import Store, month_of, result_key, upload_key
 from app.lambda_api import Api, Settings
+from app.lambda_switch import switch_off
 from app.lambda_worker import convert_upload, handler, uploaded_jobs
 from app.pdf import PdfError
 
@@ -12,7 +13,19 @@ XML = b"<score-partwise><part id='P1'/></score-partwise>"
 
 class MemoryStore(Store):
     def __init__(self):
-        self.jobs, self.files, self.counts = {}, {}, {}
+        self.jobs, self.files, self.counts, self.seconds = {}, {}, {}, {}
+
+    def used(self, month):
+        return self.seconds.get(month, 0)
+
+    def reserve(self, month, seconds, limit, expires):
+        if self.used(month) + seconds > limit:
+            return False
+        self.seconds[month] = self.used(month) + seconds
+        return True
+
+    def give_back(self, month, seconds):
+        self.seconds[month] -= seconds
 
     def count(self, key, limit, expires):
         if self.counts.get(key, 0) >= limit:
@@ -170,6 +183,57 @@ def test_nobody_gets_in_when_the_key_is_missing(monkeypatch):
     assert Settings.from_env().public is False
     monkeypatch.setenv("PUBLIC", "true")
     assert Settings.from_env().public is True
+
+
+def test_reading_time_is_limited_each_month():
+    store, api, clock = service(monthly_seconds=1000)
+    first, second = upload(store, api), upload(store, api)
+    month = month_of(clock[0])
+    held = []
+
+    def convert(data, on_progress):
+        held.append(store.used(month))
+        clock[0] += 150
+        return XML
+
+    convert_upload(store, first, convert, lambda: clock[0], monthly_limit=1000)
+    assert held == [900]  # the longest it could take is set aside meanwhile
+    assert store.used(month) == 150  # and only what it took is counted
+
+    convert_upload(store, second, convert, lambda: clock[0], monthly_limit=1000)
+    assert len(held) == 1  # no room left: not read
+    status = call(api, "GET", f"/jobs/{second}")[1]
+    assert status["status"] == "error" and "month" in status["error"]
+    assert upload_key(second) not in store.files
+    assert call(api, "POST", "/jobs", {"size": 9})[0] == 503
+
+    clock[0] += 40 * 86400  # the next month starts again
+    assert call(api, "POST", "/jobs", {"size": 9})[0] == 202
+
+
+def test_a_failed_reading_counts_the_time_it_took():
+    store, api, clock = service()
+    job = upload(store, api)
+
+    def convert(data, on_progress):
+        clock[0] += 20.5
+        raise RuntimeError("broke")
+
+    convert_upload(store, job, convert, lambda: clock[0])
+    assert store.used(month_of(clock[0])) == 21
+
+
+def test_the_flood_switch_allows_no_copies():
+    asked = []
+
+    class Client:
+        def put_function_concurrency(self, **values):
+            asked.append(values)
+
+    switch_off(Client(), "modulens-pdf-api")
+    assert asked == [
+        {"FunctionName": "modulens-pdf-api", "ReservedConcurrentExecutions": 0}
+    ]
 
 
 def test_unknown_requests_are_refused():

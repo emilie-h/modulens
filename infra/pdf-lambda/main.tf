@@ -79,10 +79,25 @@ variable "uploads_per_day" {
   default     = 50
 }
 
+variable "monthly_hours" {
+  description = "Reading time for everyone together each month. 28 hours stays in the free allowance."
+  type        = number
+  default     = 28
+}
+
+variable "flood_requests" {
+  description = "More requests than this in five minutes switch the service off."
+  type        = number
+  default     = 3000
+}
+
 data "aws_caller_identity" "current" {}
 
 locals {
-  name = "modulens-pdf"
+  name            = "modulens-pdf"
+  monthly_seconds = floor(var.monthly_hours * 3600)
+  # Written out, because the permissions have to exist before the function does.
+  api_arn = "arn:aws:lambda:${var.region}:${data.aws_caller_identity.current.account_id}:function:modulens-pdf-api"
   # The worker is created once there is an image for it.
   ready = var.image_tag != ""
 }
@@ -241,6 +256,9 @@ locals {
       { Effect = "Allow", Action = ["s3:PutObject"], Resource = ["${aws_s3_bucket.files.arn}/uploads/*"] },
       { Effect = "Allow", Action = ["s3:GetObject"], Resource = ["${aws_s3_bucket.files.arn}/results/*"] },
     ]
+    switch = [
+      { Effect = "Allow", Action = ["lambda:PutFunctionConcurrency"], Resource = [local.api_arn] },
+    ]
     worker = [
       { Effect = "Allow", Action = ["dynamodb:UpdateItem"], Resource = [aws_dynamodb_table.jobs.arn] },
       {
@@ -304,8 +322,9 @@ resource "aws_lambda_function" "worker" {
 
   environment {
     variables = {
-      TABLE  = aws_dynamodb_table.jobs.name
-      BUCKET = aws_s3_bucket.files.bucket
+      TABLE           = aws_dynamodb_table.jobs.name
+      BUCKET          = aws_s3_bucket.files.bucket
+      MONTHLY_SECONDS = local.monthly_seconds
     }
   }
 
@@ -362,6 +381,7 @@ resource "aws_lambda_function" "api" {
       ACCESS_KEY       = var.public ? "" : random_password.access.result
       UPLOADS_PER_HOUR = var.uploads_per_hour
       UPLOADS_PER_DAY  = var.uploads_per_day
+      MONTHLY_SECONDS  = local.monthly_seconds
     }
   }
 
@@ -395,6 +415,73 @@ resource "aws_lambda_permission" "invoke" {
   function_name            = aws_lambda_function.api.function_name
   principal                = "*"
   invoked_via_function_url = true
+}
+
+# The flood switch: too many requests turn the web side off until someone turns it on again.
+# "terraform apply" does that.
+
+data "archive_file" "switch" {
+  type        = "zip"
+  output_path = "${path.module}/.terraform/switch.zip"
+
+  dynamic "source" {
+    for_each = ["app/__init__.py", "app/lambda_switch.py"]
+    content {
+      filename = source.value
+      content  = file("${path.module}/../../server/${source.value}")
+    }
+  }
+}
+
+resource "aws_lambda_function" "switch" {
+  function_name    = "${local.name}-switch"
+  role             = aws_iam_role.function["switch"].arn
+  runtime          = "python3.12"
+  handler          = "app.lambda_switch.handler"
+  filename         = data.archive_file.switch.output_path
+  source_code_hash = data.archive_file.switch.output_base64sha256
+  timeout          = 30
+
+  environment {
+    variables = {
+      TARGET = aws_lambda_function.api.function_name
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.function, aws_cloudwatch_log_group.function]
+}
+
+resource "aws_sns_topic" "flood" {
+  name = "${local.name}-flood"
+}
+
+resource "aws_sns_topic_subscription" "switch" {
+  topic_arn = aws_sns_topic.flood.arn
+  protocol  = "lambda"
+  endpoint  = aws_lambda_function.switch.arn
+}
+
+resource "aws_lambda_permission" "switch" {
+  statement_id  = "flood-alarm"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.switch.function_name
+  principal     = "sns.amazonaws.com"
+  source_arn    = aws_sns_topic.flood.arn
+}
+
+resource "aws_cloudwatch_metric_alarm" "flood" {
+  alarm_name          = "${local.name}-flood"
+  alarm_description   = "Too many requests to the PDF service: it has been switched off."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Invocations"
+  dimensions          = { FunctionName = aws_lambda_function.api.function_name }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = var.flood_requests
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.flood.arn]
 }
 
 output "repository" {

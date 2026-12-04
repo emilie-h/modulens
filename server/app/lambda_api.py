@@ -29,8 +29,12 @@ from typing import Any
 from app.cloud_store import (
     LIFETIME_SECONDS,
     MAX_UPLOAD_BYTES,
+    MONTH_SPENT,
+    MONTHLY_SECONDS,
     WORKER_TIMEOUT_SECONDS,
     Store,
+    month_of,
+    monthly_seconds,
     result_key,
 )
 
@@ -45,6 +49,8 @@ class Settings:
     """For each address."""
     uploads_per_day: int = 50
     """For everyone together: the cap on what a bad day can cost."""
+    monthly_seconds: int = MONTHLY_SECONDS
+    """Reading time for everyone together each month."""
     public: bool = False
     """Anyone may use the service. It has to be asked for."""
     access_key: str = ""
@@ -59,6 +65,7 @@ class Settings:
             uploads_per_day=int(
                 os.environ.get("UPLOADS_PER_DAY", defaults.uploads_per_day)
             ),
+            monthly_seconds=monthly_seconds(),
             public=os.environ.get("PUBLIC") == "true",
             access_key=os.environ.get("ACCESS_KEY", ""),
         )
@@ -125,6 +132,10 @@ class Api:
             )
 
         now = int(self._clock())
+        # Say so before the file is sent. The worker is what holds to the limit.
+        room = self._settings.monthly_seconds - WORKER_TIMEOUT_SECONDS
+        if self._store.used(month_of(now)) > room:
+            return _error(503, MONTH_SPENT)
         # The address is only needed to count, so a digest of it is enough.
         who = hashlib.sha256(address.encode()).hexdigest()[:32]
         expires = now + LIFETIME_SECONDS

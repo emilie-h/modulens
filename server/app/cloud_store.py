@@ -1,6 +1,6 @@
 """Where the AWS Lambda version of the service keeps its jobs and files.
 
-Jobs and rate limit counters are items in one DynamoDB table, which deletes them after
+Jobs, rate limit counters and the month's reading time are items in one DynamoDB table, which deletes them after
 `expires`. The uploaded PDF and the MusicXML result are objects in one private S3 bucket.
 boto3 comes with Lambda and is imported only there, so the tests do not need it.
 """
@@ -8,6 +8,7 @@ boto3 comes with Lambda and is imported only there, so the tests do not need it.
 from __future__ import annotations
 
 import os
+import time
 from typing import Any
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
@@ -15,6 +16,10 @@ MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 WORKER_TIMEOUT_SECONDS = 900
 #: How long a job and its files are of use to anyone.
 LIFETIME_SECONDS = 24 * 60 * 60
+#: Reading time allowed each month unless set otherwise: 28 hours at 3008 MB stays within
+#: Lambda's free allowance, with some room to spare.
+MONTHLY_SECONDS = 28 * 60 * 60
+MONTH_SPENT = "This month's limit has been reached. Try again next month."
 
 
 def upload_key(job_id: str) -> str:
@@ -23,6 +28,14 @@ def upload_key(job_id: str) -> str:
 
 def result_key(job_id: str) -> str:
     return f"results/{job_id}.musicxml"
+
+
+def month_of(now: float) -> str:
+    return time.strftime("%Y-%m", time.gmtime(now))
+
+
+def monthly_seconds() -> int:
+    return int(os.environ.get("MONTHLY_SECONDS", MONTHLY_SECONDS))
 
 
 class Store:
@@ -59,6 +72,30 @@ class Store:
             "ADD hits :one SET expires = :expires",
             "attribute_not_exists(hits) OR hits < :limit",
             {":one": 1, ":limit": limit, ":expires": expires},
+        )
+
+    # Reading time
+
+    def used(self, month: str) -> int:
+        found = self._table.get_item(Key={"id": f"time#{month}"}, ConsistentRead=True)
+        return int(found.get("Item", {}).get("seconds_used", 0))
+
+    def reserve(self, month: str, seconds: int, limit: int, expires: int) -> bool:
+        """Set reading time aside, unless that would pass the limit. Safe between functions."""
+        if seconds > limit:
+            return False
+        return self._update_if(
+            f"time#{month}",
+            "ADD seconds_used :seconds SET expires = :expires",
+            "attribute_not_exists(seconds_used) OR seconds_used <= :room",
+            {":seconds": seconds, ":room": limit - seconds, ":expires": expires},
+        )
+
+    def give_back(self, month: str, seconds: int) -> None:
+        self._table.update_item(
+            Key={"id": f"time#{month}"},
+            UpdateExpression="ADD seconds_used :seconds",
+            ExpressionAttributeValues={":seconds": -seconds},
         )
 
     # Jobs
