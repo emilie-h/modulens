@@ -35,6 +35,27 @@ await page.goto(url)
 await page.getByRole('heading', { name: /Play every score/ }).waitFor()
 await shot('1-home')
 
+// The main page goes on with questions, and ends with the policies.
+await page.getByText('What can I open?').click()
+await page.locator('#faq').getByText(/MuseScore and MusicXML scores/).waitFor()
+for (const [link, text] of [
+  ['Privacy Policy', /no cookies/],
+  ['Terms of Use', /GNU AGPL/],
+]) {
+  await page.getByRole('link', { name: link }).click()
+  await page.getByRole('heading', { level: 1, name: link }).waitFor()
+  await page.getByText(text).waitFor()
+  await shot(`1b-${link.split(' ')[0].toLowerCase()}`)
+}
+await page.goBack()
+await page.getByRole('heading', { level: 1, name: 'Privacy Policy' }).waitFor()
+const mail = page.locator('main a[href^="mailto:"]')
+assert.equal(await mail.count(), 0, 'the address is on the page before it is asked for')
+await page.getByRole('button', { name: 'show email address' }).click()
+assert.match(await mail.getAttribute('href'), /^mailto:.+@.+/)
+await page.getByRole('button', { name: 'Back to start', exact: true }).click()
+await page.getByRole('heading', { name: /Play every score/ }).waitFor()
+
 // Sample score: open, transpose, compare.
 await page.getByRole('button', { name: 'Try the sample' }).click()
 await drawn()
@@ -143,6 +164,7 @@ async function dropFile(name, text) {
 await page.getByRole('button', { name: 'Back to start', exact: true }).click()
 const zone = page.getByTestId('drop-zone')
 await zone.waitFor()
+const offersPdf = (await zone.innerText()).includes('.pdf')
 const hovering = await page.evaluateHandle(() => {
   const data = new DataTransfer()
   data.items.add(new File(['x'], 'a.musicxml'))
@@ -153,8 +175,11 @@ await page.getByText('Drop to open this score').waitFor()
 assert.equal(await zone.getAttribute('data-dragging'), 'true')
 await shot('3b-dragging')
 await page.dispatchEvent('body', 'dragleave', { dataTransfer: hovering })
-await dropFile('scan.pdf', '%PDF-1.7')
-await page.getByRole('alert').filter({ hasText: /PDF support is not ready|PDF service|PDF could not/ }).waitFor()
+// A build that offers PDF input would send it to the real service, which a test must not use.
+if (!offersPdf) {
+  await dropFile('scan.pdf', '%PDF-1.7')
+  await page.getByRole('alert').filter({ hasText: /PDF support is not ready/ }).waitFor()
+}
 await dropFile('broken.musicxml', '<score-partwise><part>')
 await page.getByRole('alert').filter({ hasText: /not valid XML|could not be read/ }).waitFor()
 

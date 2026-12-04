@@ -44,8 +44,8 @@ cd server
 ## Not built yet
 
 MuseScore export from MusicXML or PDF input, audio export, instrument sounds,
-instrument presets, and the full landing page. PDF input is not online yet: a build offers it
-only when `VITE_PDF_SERVICE_URL` is set.
+and instrument presets. A build offers PDF input only when
+`VITE_PDF_SERVICE_URL` is set, as the live website's is.
 
 ## Known limits
 
@@ -78,7 +78,7 @@ forwards `/api` to it on port 8000. Recognition is slow and needs memory: about 
 and 1.7 GB per page when memory is free, much more when the machine is swapping.
 
 To put PDF input online, build the web app with `VITE_PDF_SERVICE_URL=https://your-service`,
-list the web app in `MODULENS_ORIGINS`, and add the service to `connect-src` in
+list the web app in `MODULENS_ORIGINS`, and name the service in the `ConnectSources` parameter of
 `infra/hosting.yml`.
 
 ```powershell

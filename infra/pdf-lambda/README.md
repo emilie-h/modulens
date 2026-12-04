@@ -8,8 +8,8 @@ browser ──PDF───> S3 ──> queue ──> worker function (reads the 
 browser ──asks──> API function <── progress and result
 ```
 
-- **Private by default.** The service answers only under an address containing a secret. Set
-  `public = true` to open it to anyone.
+- **Public** for the live website, as set in `live.auto.tfvars`. Without that file the service
+  answers only under an address containing a secret.
 - **Limits:** 20 MB and 12 pages, 6 uploads an hour from one address, 50 a day in all, 2 scores
   read at once, 15 minutes for a score.
 - **Monthly budget:** 28 hours of reading (`monthly_hours`), then uploads are refused until the
@@ -56,15 +56,23 @@ terraform destroy
 Terraform's state (`terraform.tfstate`) holds the secret and stays on this computer. Keep it
 until you have destroyed the service.
 
-## Before making it public
+## The website
 
-- Decide about the known Pillow vulnerabilities, since strangers will be uploading files.
-- Consider telling users on the web page that their PDFs are uploaded.
-- Put a visible link to the source code on the web page (see `server/NOTICE.md`).
-- Deploy with `public = true` and your site's address in `origins`, build the website with
-  `VITE_PDF_SERVICE_URL` and `VITE_PDF_STORAGE_URL`, and add both origins to `connect-src` in
-  `infra/hosting.yml`.
-- Upgrade the AWS account from the Free plan before its credit or term runs out.
+The live website offers PDF input because:
+
+- the repository variables `PDF_SERVICE_URL` and `PDF_STORAGE_URL` hold the outputs
+  `service_url` and `storage_url`, and the website is built with them;
+- the hosting stack allows their origins:
+
+  ```powershell
+  aws cloudformation deploy --region eu-north-1 --stack-name modulens --template-file infra/hosting.yml `
+    --capabilities CAPABILITY_IAM --parameter-overrides "ConnectSources=<service origin> <storage origin>"
+  ```
+
+To take PDF input off the website, delete the two variables, run the CI workflow on `main`, set
+`ConnectSources='none'`, and remove or run `terraform destroy` on the service.
+
+Upgrade the AWS account from the Free plan before its credit or term runs out.
 
 ## If a score fails
 

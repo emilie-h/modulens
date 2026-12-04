@@ -32,12 +32,18 @@ jobs:
       - run: npm audit --audit-level=high
       - run: npm run typecheck
       - run: npm test
+      # PDF input is offered when the repository variables name the recognition service.
       - run: npm run build
+        env:
+          VITE_PDF_SERVICE_URL: ${{ vars.PDF_SERVICE_URL }}
+          VITE_PDF_STORAGE_URL: ${{ vars.PDF_STORAGE_URL }}
 
       # Runs against the production build, so the Content Security Policy applies.
       - name: Browser smoke test
         env:
           APP_URL: http://localhost:4173/
+          VITE_PDF_SERVICE_URL: ${{ vars.PDF_SERVICE_URL }}
+          VITE_PDF_STORAGE_URL: ${{ vars.PDF_STORAGE_URL }}
         run: |
           npm run preview -- --port 4173 --strictPort &
           preview_pid=$!
@@ -169,12 +175,20 @@ jobs:
       - name: Check the security headers
         env:
           SITE_URL: ${{ vars.SITE_URL }}
+          PDF_SERVICE_URL: ${{ vars.PDF_SERVICE_URL }}
+          PDF_STORAGE_URL: ${{ vars.PDF_STORAGE_URL }}
         run: |
+          # The page may connect to nothing, or to the two addresses of the PDF service only.
+          origin() { sed -E 's#^(https://[^/]+).*#\1#' <<< "$1"; }
+          connect="'none'"
+          if [ -n "$PDF_SERVICE_URL" ]; then
+            connect="$(origin "$PDF_SERVICE_URL") $(origin "$PDF_STORAGE_URL")"
+          fi
           headers=$(curl --silent --show-error --fail --head --retry 5 --retry-all-errors "$SITE_URL/")
           echo "$headers"
           fail=0
           for pattern in \
-            "^content-security-policy:.*connect-src 'none'.*frame-ancestors 'none'" \
+            "^content-security-policy:.*connect-src ${connect//./\\.};.*frame-ancestors 'none'" \
             "^strict-transport-security:.*max-age=31536000" \
             "^x-content-type-options: *nosniff" \
             "^referrer-policy: *no-referrer"; do

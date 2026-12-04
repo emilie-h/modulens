@@ -1,8 +1,12 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { loadDocument } from './core/document'
 import { MAX_FILE_BYTES } from './core/musicxml/load'
 import { ScoreError } from './core/musicxml/xml'
 import { MAX_PDF_BYTES, PDF_SERVICE, convertPdf, type PdfProgress } from './core/pdfService'
+import { Faq } from './features/info/Faq'
+import { PolicyPage, isPolicy } from './features/info/Policies'
+import { SiteFooter } from './features/info/SiteFooter'
+import { clearHash, useHash } from './features/info/useHash'
 import { Hero } from './features/upload/Hero'
 import { PdfConversion } from './features/upload/PdfConversion'
 import { usePageDrop } from './features/upload/usePageDrop'
@@ -37,6 +41,7 @@ export function App() {
     // Reading a PDF takes minutes, so do not throw it away on one stray click.
     if (conversion && !window.confirm('Stop reading this PDF and go back to the start?')) return
     cancelConversion()
+    clearHash()
     setScore(undefined)
     setError('')
   }
@@ -68,6 +73,7 @@ export function App() {
 
   async function openFile(file: File) {
     cancelConversion() // a newer file replaces one still being read
+    clearHash() // a file can be dropped on a policy page
     if (PDF_SERVICE && /\.pdf$/i.test(file.name)) return openPdf(file)
     // Check the size first so a huge file is never read into memory.
     if (file.size > MAX_FILE_BYTES) {
@@ -79,7 +85,14 @@ export function App() {
   }
 
   const dragging = usePageDrop(openFile)
-  const away = Boolean(score || conversion)
+  const hash = useHash()
+  const policy = !score && !conversion && isPolicy(hash) ? hash : undefined
+  const away = Boolean(score || conversion || policy)
+
+  // A file can be dropped while reading far down the main page: show what happens to it.
+  useEffect(() => {
+    if (away || error) window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [away, policy, error])
 
   return (
     <div className="page">
@@ -123,14 +136,23 @@ export function App() {
           notes={score.notes}
           onClose={goHome}
         />
+      ) : policy ? (
+        <>
+          <PolicyPage id={policy} />
+          <SiteFooter />
+        </>
       ) : (
-        <main className="flex flex-1 flex-col">
-          <Hero
-            dragging={dragging}
-            onFile={openFile}
-            onSample={() => open('Morning Light.musicxml', new TextEncoder().encode(SAMPLE_SCORE))}
-          />
-        </main>
+        <>
+          <main className="flex flex-1 flex-col">
+            <Hero
+              dragging={dragging}
+              onFile={openFile}
+              onSample={() => open('Morning Light.musicxml', new TextEncoder().encode(SAMPLE_SCORE))}
+            />
+            <Faq />
+          </main>
+          <SiteFooter />
+        </>
       )}
 
       {dragging && away && (
