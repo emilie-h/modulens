@@ -39,14 +39,18 @@ await shot('1-home')
 await page.getByRole('button', { name: 'Try the sample' }).click()
 await drawn()
 const before = await imageSource()
+const press = async (name, times) => {
+  for (let i = 0; i < times; i++) await page.getByRole('button', { name: `${name} semitones` }).click()
+}
 let started = Date.now()
-await page.getByLabel('New key').selectOption('-3')
+await press('Raise', 3)
 await page.waitForFunction(
   (old) => document.querySelector('[data-testid="score-page"]')?.getAttribute('src') !== old,
   before,
 )
 await drawn()
 console.log(`key change redrawn in ${Date.now() - started} ms`)
+assert.equal(await page.getByTestId('semitones').textContent(), '+3')
 assert.equal(await page.getByTestId('new-key').textContent(), 'E♭ major')
 await shot('2-transposed')
 
@@ -75,6 +79,46 @@ for (const [format, name, start] of [
   assert.equal(bytes.subarray(0, start.length).toString('latin1'), start)
   if (format === 'pdf') await file.saveAs(join(shots, 'export.pdf'))
 }
+
+// Playback: the time runs, the cursor moves, and both carry on through a change of key.
+const cursor = page.getByTestId('play-cursor')
+const cursorStyle = () => cursor.getAttribute('style')
+const seconds = async () => {
+  const [, m, s] = /(\d+):(\d\d) \//.exec(await page.getByTestId('play-time').textContent())
+  return Number(m) * 60 + Number(s)
+}
+await page.getByRole('button', { name: 'Play', exact: true }).click()
+await cursor.waitFor({ timeout: 60_000 })
+const firstPlace = await cursorStyle()
+await page.waitForTimeout(2500)
+assert.ok((await seconds()) >= 2, 'the time runs')
+assert.notEqual(await cursorStyle(), firstPlace, 'the highlight moves on to the next bar')
+await shot('2b-playing')
+await press('Lower', 1) // D major
+await page.waitForTimeout(1500)
+await drawn()
+assert.ok((await seconds()) >= 3, 'playing carries on after transposing')
+await page.getByRole('button', { name: 'Pause' }).click()
+const paused = await cursorStyle()
+await page.waitForTimeout(500)
+assert.equal(await cursorStyle(), paused, 'pause holds the cursor')
+const lit = await cursor.boundingBox() // the second or third bar
+await page.getByRole('button', { name: 'Back to the beginning' }).click()
+await cursor.waitFor({ state: 'detached' })
+assert.equal(await seconds(), 0)
+// A click on the score jumps to that bar without starting the sound.
+await page.mouse.click(lit.x + lit.width / 2, lit.y + lit.height / 2)
+await cursor.waitFor({ timeout: 10_000 })
+const again = await cursor.boundingBox()
+assert.ok(Math.abs(again.x - lit.x) < 2 && Math.abs(again.y - lit.y) < 2, 'the clicked bar lights up')
+assert.ok((await seconds()) > 0)
+await shot('2c-jumped')
+await page.getByRole('button', { name: 'Play', exact: true }).waitFor()
+await page.getByRole('button', { name: 'Loop' }).click()
+assert.equal(await page.getByRole('button', { name: 'Loop' }).getAttribute('aria-pressed'), 'true')
+await page.getByRole('button', { name: 'Back to the beginning' }).click()
+await press('Raise', 1) // back to E flat
+await drawn()
 
 await page.getByRole('button', { name: 'Original' }).click()
 await drawn()
@@ -126,8 +170,6 @@ if (extraScore) {
   console.log(`large score opened in ${Date.now() - started} ms`)
   const old = await imageSource()
   started = Date.now()
-  await page.getByRole('button', { name: 'Raise semitones' }).waitFor({ state: 'hidden' })
-  await page.getByRole('button', { name: 'Semitones' }).click()
   for (let i = 0; i < 3; i++) {
     await page.getByRole('button', { name: 'Raise semitones' }).click()
   }
@@ -136,7 +178,7 @@ if (extraScore) {
     old,
   )
   await drawn()
-  console.log(`large score transposed and redrawn in ${Date.now() - started} ms (incl. 4 clicks)`)
+  console.log(`large score transposed and redrawn in ${Date.now() - started} ms`)
   await shot('4-large')
 }
 

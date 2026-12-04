@@ -1,12 +1,24 @@
 /** Draws and exports scores with Verovio away from the main thread. */
 import { VerovioToolkit } from 'verovio/esm'
 import createVerovioModule from 'verovio/wasm'
+import { buildPlayback, type Step } from '../../core/playback/timeline'
 
 export interface RenderRequest {
   id: number
   xml: string
   page: number
 }
+
+/** Asks for the notes of a score, and where the cursor goes while they sound. */
+export interface PlaybackRequest {
+  id: number
+  xml: string
+  playback: true
+}
+
+export type PlaybackResponse =
+  | { id: number; xml: string; midi: string; steps: Step[]; end: number }
+  | { id: number; failed: true }
 
 /** Asks for a whole score at once. Send it to a worker of its own: it changes the layout. */
 export interface ExportRequest {
@@ -51,19 +63,32 @@ async function exportScore(request: ExportRequest): Promise<ExportResponse> {
   }
 }
 
-self.onmessage = async ({ data }: MessageEvent<RenderRequest | ExportRequest>) => {
+function load(verovio: VerovioToolkit, xml: string) {
+  if (xml === loaded) return
+  loaded = ''
+  if (!verovio.loadData(xml)) throw new Error('load failed')
+  loaded = xml
+}
+
+self.onmessage = async ({ data }: MessageEvent<RenderRequest | ExportRequest | PlaybackRequest>) => {
   if ('export' in data) {
     self.postMessage(await exportScore(data))
     return
   }
   const { id, xml } = data
+  if ('playback' in data) {
+    try {
+      const verovio = await toolkit
+      load(verovio, xml)
+      self.postMessage({ id, xml, ...buildPlayback(verovio) } satisfies PlaybackResponse)
+    } catch {
+      self.postMessage({ id, failed: true } satisfies PlaybackResponse)
+    }
+    return
+  }
   try {
     const verovio = await toolkit
-    if (xml !== loaded) {
-      loaded = ''
-      if (!verovio.loadData(xml)) throw new Error('load failed')
-      loaded = xml
-    }
+    load(verovio, xml)
     const pageCount = verovio.getPageCount()
     const page = Math.min(Math.max(data.page, 1), pageCount)
     const svg = verovio.renderToSVG(page)

@@ -1,17 +1,10 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState } from 'react'
 import { keyName, keySignature } from '../../core/keys'
 import type { ScoreDocument } from '../../core/document'
-import {
-  addOctaves,
-  intervalForKeys,
-  intervalForSemitones,
-  transposeKey,
-  type Direction,
-} from '../../core/transpose/interval'
+import { intervalForSemitones, transposeKey } from '../../core/transpose/interval'
 import { DownloadPanel } from '../export/DownloadPanel'
 import { ScorePreview } from './ScorePreview'
-
-const TARGET_KEYS = [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, -7]
+import { TransposeControl } from './TransposeControl'
 
 interface Props {
   score: ScoreDocument
@@ -22,19 +15,10 @@ interface Props {
 
 export function Workspace({ score, notes, onClose }: Props) {
   const { info } = score
-  const [method, setMethod] = useState<'key' | 'semitones'>('key')
-  const [targetKey, setTargetKey] = useState(info.fifths)
-  const [direction, setDirection] = useState<Direction>('up')
   const [semitones, setSemitones] = useState(0)
-  const [octaves, setOctaves] = useState(0)
   const [view, setView] = useState<'original' | 'transposed'>('transposed')
 
-  const interval = addOctaves(
-    method === 'key'
-      ? intervalForKeys(info.fifths, targetKey, direction)
-      : intervalForSemitones(semitones, info.fifths),
-    octaves,
-  )
+  const interval = intervalForSemitones(semitones, info.fifths)
   const { steps, semitones: distance } = interval
 
   const result = useMemo(() => {
@@ -67,54 +51,6 @@ export function Workspace({ score, notes, onClose }: Props) {
           </p>
         </div>
 
-        <Segmented
-          label="Transpose by"
-          value={method}
-          onChange={setMethod}
-          options={[['key', 'Key'], ['semitones', 'Semitones']]}
-        />
-
-        {method === 'key' ? (
-          <>
-            <label className="block text-sm font-medium">
-              New key
-              <select
-                className="mt-1 w-full rounded-lg border border-edge bg-panel p-2.5"
-                value={targetKey}
-                onChange={(e) => setTargetKey(Number(e.target.value))}
-              >
-                {TARGET_KEYS.map((f) => (
-                  <option key={f} value={f}>
-                    {keyName(f, info.mode)} — {keySignature(f)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Segmented
-              label="Direction"
-              value={direction}
-              onChange={setDirection}
-              options={[['up', 'Up'], ['down', 'Down']]}
-            />
-          </>
-        ) : (
-          <Stepper label="Semitones" value={semitones} min={-11} max={11} onChange={setSemitones} />
-        )}
-
-        <Stepper label="Extra octaves" value={octaves} min={-2} max={2} onChange={setOctaves} />
-
-        <p className="rounded-xl bg-accent/15 p-3 text-sm text-purple-100" aria-live="polite">
-          {unchanged ? (
-            'Choose a key or interval to transpose.'
-          ) : (
-            <>
-              Now in <strong data-testid="new-key">{keyName(newKey, info.mode)}</strong> (
-              {distance > 0 ? '+' : ''}
-              {distance} semitones)
-            </>
-          )}
-        </p>
-
         {result && notes.length + result.warnings.length > 0 && (
           <ul className="max-h-48 space-y-1 overflow-y-auto rounded-xl bg-amber-400/10 p-3 text-sm text-amber-200">
             {[...notes, ...result.warnings].map((warning) => (
@@ -137,11 +73,24 @@ export function Workspace({ score, notes, onClose }: Props) {
           onChange={setView}
           options={[['original', 'Original'], ['transposed', 'Transposed']]}
         />
-        {result ? (
-          <ScorePreview xml={view === 'original' ? score.musicXml : result.musicXml} />
-        ) : (
-          <p role="alert" className="text-rose-300">This score could not be transposed.</p>
+        {!result && (
+          <p role="alert" className="text-rose-300">
+            This score could not be transposed that far. Showing the original.
+          </p>
         )}
+        <ScorePreview
+          xml={view === 'original' || !result ? score.musicXml : result.musicXml}
+          controls={
+            <TransposeControl
+              semitones={semitones}
+              keyName={keyName(newKey, info.mode)}
+              onChange={(value) => {
+                setSemitones(value)
+                setView('transposed') // show what the button just did
+              }}
+            />
+          }
+        />
       </section>
     </main>
   )
@@ -175,37 +124,5 @@ function Segmented<T extends string>(props: {
         ))}
       </div>
     </fieldset>
-  )
-}
-
-function Stepper(props: {
-  label: string
-  value: number
-  min: number
-  max: number
-  onChange: (value: number) => void
-}) {
-  const button = (delta: number, symbol: ReactNode, name: string) => (
-    <button
-      type="button"
-      className="ghost-button"
-      aria-label={`${name} ${props.label.toLowerCase()}`}
-      disabled={props.value + delta < props.min || props.value + delta > props.max}
-      onClick={() => props.onChange(props.value + delta)}
-    >
-      {symbol}
-    </button>
-  )
-  return (
-    <div>
-      <span className="text-sm font-medium">{props.label}</span>
-      <div className="mt-1 flex items-center justify-between gap-3">
-        {button(-1, '−', 'Lower')}
-        <output className="text-lg font-semibold tabular-nums">
-          {props.value > 0 ? `+${props.value}` : props.value}
-        </output>
-        {button(1, '+', 'Raise')}
-      </div>
-    </div>
   )
 }
