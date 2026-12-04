@@ -1,0 +1,191 @@
+"""The AWS Lambda version of the service, with the table and bucket kept in memory."""
+
+import json
+
+from app.cloud_store import Store, result_key, upload_key
+from app.lambda_api import Api, Settings
+from app.lambda_worker import convert_upload, handler, uploaded_jobs
+from app.pdf import PdfError
+
+XML = b"<score-partwise><part id='P1'/></score-partwise>"
+
+
+class MemoryStore(Store):
+    def __init__(self):
+        self.jobs, self.files, self.counts = {}, {}, {}
+
+    def count(self, key, limit, expires):
+        if self.counts.get(key, 0) >= limit:
+            return False
+        self.counts[key] = self.counts.get(key, 0) + 1
+        return True
+
+    def create(self, job_id, now):
+        self.jobs[job_id] = {"state": "queued"}
+
+    def get(self, job_id):
+        return self.jobs.get(job_id)
+
+    def start(self, job_id, now):
+        job = self.jobs.get(job_id)
+        if not job or job["state"] != "queued":
+            return False
+        job.update(state="running", started=now)
+        return True
+
+    def update(self, job_id, **values):
+        self.jobs[job_id].update(values)
+
+    def upload_form(self, job_id, seconds):
+        return {"url": "https://bucket.example/", "fields": {"key": upload_key(job_id)}}
+
+    def read(self, key):
+        return self.files[key]
+
+    def write(self, key, data):
+        self.files[key] = data
+
+    def delete(self, key):
+        self.files.pop(key, None)
+
+
+def call(api, method, path, body=None, address="192.0.2.1"):
+    event = {
+        "requestContext": {"http": {"method": method, "sourceIp": address}},
+        "rawPath": path,
+        "body": body if body is None else json.dumps(body),
+    }
+    answer = api.handle(event)
+    text = answer["body"]
+    is_json = answer["headers"]["Content-Type"] == "application/json"
+    return answer["statusCode"], json.loads(text) if is_json else text
+
+
+def service(now=1_000_000, **settings):
+    store, clock = MemoryStore(), [now]
+    settings = {"public": True, **settings}
+    return store, Api(store, Settings(**settings), lambda: clock[0]), clock
+
+
+def upload(store, api, pdf=b"%PDF-1.7"):
+    status, body = call(api, "POST", "/jobs", {"size": len(pdf)})
+    assert status == 202
+    store.write(body["upload"]["fields"]["key"], pdf)
+    return body["id"]
+
+
+def test_a_score_goes_from_upload_to_result():
+    store, api, _ = service()
+    job = upload(store, api)
+    assert call(api, "GET", f"/jobs/{job}") == (200, {"status": "queued"})
+    assert call(api, "GET", f"/jobs/{job}/result")[0] == 409
+    seen = []
+
+    def convert(data, on_progress):
+        on_progress(1, 2)
+        seen.append(call(api, "GET", f"/jobs/{job}")[1])
+        return XML
+
+    convert_upload(store, job, convert, lambda: 1_000_000)
+
+    assert seen == [{"status": "running", "page": 1, "pages": 2}]
+    assert call(api, "GET", f"/jobs/{job}")[1]["status"] == "done"
+    assert call(api, "GET", f"/jobs/{job}/result") == (200, XML.decode())
+    assert upload_key(job) not in store.files  # the PDF is not kept
+    assert result_key(job) in store.files
+
+
+def test_a_job_is_read_only_once():
+    store, api, _ = service()
+    job = upload(store, api)
+    calls = []
+
+    def convert(data, on_progress):
+        calls.append(data)
+        return XML
+
+    convert_upload(store, job, convert)
+    convert_upload(store, job, convert)
+    convert_upload(store, "0" * 32, convert)  # never asked for
+    assert len(calls) == 1
+
+
+def test_failures_are_reported_without_details():
+    store, api, _ = service()
+    for error, message in [
+        (PdfError("The file is not a PDF."), "The file is not a PDF."),
+        (RuntimeError("/var/task secret detail"), "The score could not be read."),
+    ]:
+        job = upload(store, api)
+
+        def convert(data, on_progress, error=error):
+            raise error
+
+        convert_upload(store, job, convert)
+        assert call(api, "GET", f"/jobs/{job}")[1] == {
+            "status": "error",
+            "error": message,
+        }
+        assert upload_key(job) not in store.files
+
+
+def test_a_job_cut_off_by_the_time_limit_ends():
+    store, api, clock = service()
+    job = upload(store, api)
+    store.start(job, clock[0])
+    clock[0] += 900
+    assert call(api, "GET", f"/jobs/{job}")[1]["status"] == "running"
+    clock[0] += 60
+    assert call(api, "GET", f"/jobs/{job}")[1]["status"] == "error"
+
+
+def test_uploads_are_limited_by_size_address_and_day():
+    store, api, clock = service(uploads_per_hour=2, uploads_per_day=3)
+    assert call(api, "POST", "/jobs", {"size": 21 * 2**20})[0] == 413
+    for bad in [None, {}, {"size": "9"}, {"size": 0}, [1]]:
+        assert call(api, "POST", "/jobs", bad)[0] == 400
+    ok = {"size": 100}
+    assert [call(api, "POST", "/jobs", ok)[0] for _ in range(3)] == [202, 202, 429]
+    other = "198.51.100.7"
+    assert [call(api, "POST", "/jobs", ok, other)[0] for _ in range(2)] == [202, 503]
+    clock[0] += 86400
+    assert call(api, "POST", "/jobs", ok)[0] == 202
+    assert not any("192.0.2.1" in key for key in store.counts)
+
+
+def test_a_private_deployment_answers_only_with_the_key():
+    _, api, _ = service(public=False, access_key="k3y")
+    for path in ["/healthz", "/wrong/healthz", "/k3y2/healthz", "/"]:
+        assert call(api, "GET", path)[0] == 404
+    assert call(api, "GET", "/k3y/healthz") == (200, {"ok": True})
+    assert call(api, "POST", "/k3y/jobs", {"size": 1})[0] == 202
+
+
+def test_nobody_gets_in_when_the_key_is_missing(monkeypatch):
+    _, api, _ = service(public=False)
+    for path in ["/healthz", "//healthz", "/"]:
+        assert call(api, "GET", path)[0] == 404
+    monkeypatch.delenv("PUBLIC", raising=False)
+    monkeypatch.delenv("ACCESS_KEY", raising=False)
+    assert Settings.from_env().public is False
+    monkeypatch.setenv("PUBLIC", "true")
+    assert Settings.from_env().public is True
+
+
+def test_unknown_requests_are_refused():
+    _, api, _ = service()
+    for method, path in [
+        ("GET", "/jobs/../secret"),
+        ("GET", "/jobs/" + "0" * 32),
+        ("DELETE", "/jobs"),
+        ("GET", "/results/x"),
+    ]:
+        assert call(api, method, path)[0] == 404
+
+
+def test_queue_messages_name_the_uploaded_jobs():
+    notice = {"Records": [{"s3": {"object": {"key": f"uploads/{'a' * 32}.pdf"}}}]}
+    other = {"Records": [{"s3": {"object": {"key": "results/x.musicxml"}}}]}
+    messages = [{"body": json.dumps(m)} for m in (notice, other, {"Event": "test"})]
+    assert uploaded_jobs({"Records": messages}) == ["a" * 32]
+    assert callable(handler)

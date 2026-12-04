@@ -30,11 +30,13 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 }
 
-/** Lets a policy reach the PDF service the app was built for, and nothing else. */
-function allowService(policy: string, service: string): string {
-  if (!service) return policy
-  const source = service.startsWith('/') ? "'self'" : new URL(service).origin
-  return policy.replace("connect-src 'none'", `connect-src ${source}`)
+/** Lets a policy reach the PDF service the app was built for, and its upload storage. */
+function allowService(policy: string, ...addresses: string[]): string {
+  const sources = addresses
+    .filter(Boolean)
+    .map((address) => (address.startsWith('/') ? "'self'" : new URL(address).origin))
+  if (!sources.length) return policy
+  return policy.replace("connect-src 'none'", `connect-src ${sources.join(' ')}`)
 }
 
 const cspMetaTag = (policy: string): Plugin => ({
@@ -50,10 +52,11 @@ const cspMetaTag = (policy: string): Plugin => ({
 })
 
 export default defineConfig(({ mode }) => {
-  const service = loadEnv(mode, import.meta.dirname).VITE_PDF_SERVICE_URL ?? ''
+  const env = loadEnv(mode, import.meta.dirname)
+  const services = [env.VITE_PDF_SERVICE_URL ?? '', env.VITE_PDF_STORAGE_URL ?? '']
   const policy = SECURITY_HEADERS['Content-Security-Policy']
   return {
-    plugins: [react(), tailwindcss(), cspMetaTag(allowService(CSP, service))],
+    plugins: [react(), tailwindcss(), cspMetaTag(allowService(CSP, ...services))],
     // /api reaches the recognition service on this machine: python -m app.api (in server/).
     server: {
       proxy: {
@@ -61,7 +64,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     preview: {
-      headers: { ...SECURITY_HEADERS, 'Content-Security-Policy': allowService(policy, service) },
+      headers: { ...SECURITY_HEADERS, 'Content-Security-Policy': allowService(policy, ...services) },
     },
     worker: { format: 'es' },
     // Verovio embeds its WebAssembly and is large by nature.

@@ -1,7 +1,8 @@
 # The PDF recognition service. Build from this folder:
 #   docker build -t modulens-server server
 #   docker run --rm -p 8000:8000 --memory 3g modulens-server
-FROM python:3.12-slim-bookworm
+# For AWS Lambda (infra/pdf-lambda): docker build --target lambda server
+FROM python:3.12-slim-bookworm AS recogniser
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -22,10 +23,22 @@ RUN homr --init && python -c "from rapidocr import RapidOCR; RapidOCR()"
 
 COPY app ./app
 
-# Run as a user with no login and no home, and keep temporary files in /tmp.
+# Only /tmp is for writing.
+ENV HOME=/tmp TMPDIR=/tmp
+
+# On AWS Lambda, which brings its own unprivileged user and a read-only file system.
+FROM recogniser AS lambda
+COPY requirements-lambda.txt .
+RUN pip install -r requirements-lambda.txt
+ENTRYPOINT ["python", "-m", "awslambdaric"]
+CMD ["app.lambda_worker.handler"]
+
+# The web service. It is last, so that a plain build makes this one.
+FROM recogniser AS service
+
+# Run as a user with no login and no home.
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin modulens
 USER modulens
-ENV HOME=/tmp TMPDIR=/tmp
 
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \

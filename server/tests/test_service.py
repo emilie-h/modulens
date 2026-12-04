@@ -175,12 +175,6 @@ def test_only_the_allowed_origin_gets_cors_headers():
     assert "access-control-allow-origin" not in other.headers
 
 
-def test_offers_the_source():
-    body = make().get("/source").json()
-    assert body["source"].startswith("https://")
-    assert "AGPL" in body["license"]
-
-
 def test_rate_limiter_forgets_old_hits():
     now = [0.0]
     limiter = RateLimiter(lambda: now[0])

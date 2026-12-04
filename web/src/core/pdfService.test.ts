@@ -28,6 +28,33 @@ function convert(send: typeof fetch, signal = new AbortController().signal) {
 }
 
 describe('convertPdf', () => {
+  it('can upload to storage with the form the service gives', async () => {
+    const sent: [string, RequestInit][] = []
+    const queue = [
+      json({ id: 'a', upload: { url: 'https://store.example/', fields: { key: 'k', policy: 'p' } } }, 202),
+      new Response(null, { status: 204 }),
+      json({ status: 'done' }),
+      new Response('<score-partwise/>'),
+    ]
+    const send = (async (url: string, init: RequestInit) => {
+      sent.push([url, init])
+      return queue.shift()!
+    }) as unknown as typeof fetch
+    await convertPdf(new Blob(['%PDF-1.7']), {
+      signal: new AbortController().signal,
+      onProgress: () => {},
+      base: '/api',
+      toStorage: true,
+      pollMilliseconds: 0,
+      fetch: send,
+    })
+    expect(sent.map(([url]) => url)).toEqual([
+      '/api/jobs', 'https://store.example/', '/api/jobs/a', '/api/jobs/a/result',
+    ])
+    expect(sent[0]![1].body).toBe('{"size":8}')
+    expect([...(sent[1]![1].body as FormData).keys()]).toEqual(['key', 'policy', 'file'])
+  })
+
   it('uploads, follows the progress and returns the score', async () => {
     const { send, urls } = replies(
       json({ id: 'abc' }, 202),

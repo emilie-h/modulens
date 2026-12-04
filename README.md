@@ -100,9 +100,11 @@ size, sends security headers and hides internal errors. Settings are environment
 | `MODULENS_REQUESTS_PER_MINUTE` | 120 | All requests per address per minute |
 | `MODULENS_MAX_JOBS` | 20 | Jobs kept at once, beyond that it answers 503 |
 | `MODULENS_TRUST_PROXY` | false | Set to `true` only behind your own proxy, which must add `X-Forwarded-For` |
-| `MODULENS_SOURCE_URL` | this repository | What `GET /source` points to |
 
 To test it on AWS, reachable only from your own address, see [infra/pdf-server](infra/pdf-server/README.md) (Terraform).
+
+To run it on AWS Lambda instead, with no server running between uploads, see
+[infra/pdf-lambda](infra/pdf-lambda/README.md).
 
 It runs one worker and keeps jobs in memory, so run one copy. Put a proxy with HTTPS in front.
 homr is AGPL-3.0, see `server/NOTICE.md` before putting this online.
@@ -147,3 +149,8 @@ support and is not connected to the app. Its tests run from `server/`:
 ```powershell
 .venv\Scripts\python -m pytest
 ```
+
+## Licence
+
+Modulens is under the [GNU Affero General Public License v3.0](LICENSE). The software it uses
+keeps its own licences, see [server/NOTICE.md](server/NOTICE.md).

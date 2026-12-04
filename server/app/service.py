@@ -4,7 +4,6 @@
     GET  /jobs/<id>                               -> status, page progress, warnings, error
     GET  /jobs/<id>/result                        -> the MusicXML once the job is done
     GET  /healthz                                 -> {"ok": true}
-    GET  /source                                  -> where the source code of this service is
 
 Run with one worker, because jobs are kept in memory and the recogniser needs about 1.7 GB:
 
@@ -44,7 +43,6 @@ class Settings:
     requests_per_minute: int = 120
     max_jobs: int = 20
     trust_proxy: bool = False
-    source_url: str = "https://github.com/emilie-h/modulens"
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -71,7 +69,6 @@ class Settings:
             ),
             max_jobs=number("MODULENS_MAX_JOBS", defaults.max_jobs),
             trust_proxy=env.get("MODULENS_TRUST_PROXY", "").lower() == "true",
-            source_url=env.get("MODULENS_SOURCE_URL", defaults.source_url),
         )
 
 
@@ -157,15 +154,6 @@ def create_app(settings: Settings | None = None, jobs: Jobs | None = None) -> Fa
     @app.get("/healthz")
     def healthz() -> dict[str, bool]:
         return {"ok": True}
-
-    @app.get("/source")
-    def source() -> dict[str, str]:
-        # Some of the software this service runs is AGPL-3.0, which asks that people who
-        # use it over a network can get the source.
-        return {
-            "source": settings.source_url,
-            "license": "AGPL-3.0 components, see NOTICE.md",
-        }
 
     @app.post("/jobs", status_code=202)
     async def upload(request: Request):
