@@ -17,11 +17,10 @@ network can get its source. Modulens does more than run homr: `app/homr_batch.py
 and wraps two of its functions to read where each symbol sits, which makes the service a
 combined work. To stay on the safe side:
 
-- The source of this service is public: <https://github.com/emilie-h/modulens>, and
-  `GET /source` on the running service points there. Keep that link correct.
+- The source of this service is public: <https://github.com/emilie-h/modulens>. Before others
+  can use the service, the web page that uses it needs a visible link there. There is none yet.
 - Deploy only what is in that repository, so the source offered matches what runs.
-- Give the Modulens code in `server/` a licence that is compatible with the AGPL, and add a
-  `LICENSE` file to the repository. At the moment there is none.
+- The Modulens code is under the AGPL-3.0 too, see [LICENSE](../LICENSE).
 - If this is ever offered commercially, or the source is meant to stay private, get legal
   advice or replace homr with a recogniser under a different licence first.
 

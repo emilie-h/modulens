@@ -8,6 +8,12 @@ import { ScoreError } from './musicxml/xml'
 export const PDF_SERVICE: string =
   import.meta.env.VITE_PDF_SERVICE_URL || (import.meta.env.DEV ? '/api' : '')
 
+/**
+ * Set for the AWS Lambda version of the service (infra/pdf-lambda), which takes the PDF
+ * in a storage bucket at this address instead of in the request to the service.
+ */
+export const PDF_STORAGE: string = import.meta.env.VITE_PDF_STORAGE_URL || ''
+
 export const MAX_PDF_BYTES = 20 * 1024 * 1024
 
 export type PdfProgress =
@@ -25,6 +31,8 @@ interface Options {
   signal: AbortSignal
   onProgress: (progress: PdfProgress) => void
   base?: string
+  /** Whether the service hands out a form for uploading to storage. */
+  toStorage?: boolean
   pollMilliseconds?: number
   fetch?: typeof fetch
 }
@@ -37,12 +45,19 @@ interface Status {
   error?: string
 }
 
+interface UploadForm {
+  url: string
+  fields: Record<string, string>
+}
+
+const NOT_UPLOADED = 'The PDF could not be uploaded. Try again.'
 const UNREACHABLE = 'Could not reach the PDF service. Check that it is running, then try again.'
 /** Failed status checks in a row before giving up. */
 const MAX_FAILURES = 5
 
 export async function convertPdf(file: Blob, options: Options): Promise<PdfResult> {
   const { signal, onProgress, base = PDF_SERVICE, pollMilliseconds = 1500 } = options
+  const { toStorage = Boolean(PDF_STORAGE) } = options
   const send = options.fetch ?? ((input, init) => fetch(input, init))
 
   async function request(path: string, init: RequestInit = {}): Promise<Response> {
@@ -64,14 +79,33 @@ export async function convertPdf(file: Blob, options: Options): Promise<PdfResul
     return new ScoreError(body?.error ?? UNREACHABLE)
   }
 
+  /** Sends the PDF to storage with the signed form the service made for it. */
+  async function store({ url, fields }: UploadForm): Promise<void> {
+    const form = new FormData()
+    for (const [name, value] of Object.entries(fields)) form.append(name, value)
+    form.append('file', file) // storage ignores fields that come after the file
+    let response: Response
+    try {
+      response = await send(url, { method: 'POST', body: form, signal })
+    } catch (problem) {
+      signal.throwIfAborted()
+      throw new ScoreError(NOT_UPLOADED, { cause: problem })
+    }
+    if (!response.ok) throw new ScoreError(NOT_UPLOADED)
+  }
+
   onProgress({ stage: 'uploading' })
-  const upload = await request('/jobs', {
+  const created = await request('/jobs', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/pdf' },
-    body: file,
+    headers: { 'Content-Type': toStorage ? 'application/json' : 'application/pdf' },
+    body: toStorage ? JSON.stringify({ size: file.size }) : file,
   })
-  if (!upload.ok) throw await failure(upload)
-  const { id } = (await upload.json()) as { id: string }
+  if (!created.ok) throw await failure(created)
+  const { id, upload } = (await created.json()) as { id: string; upload?: UploadForm }
+  if (toStorage) {
+    if (!upload) throw new ScoreError(NOT_UPLOADED)
+    await store(upload)
+  }
   onProgress({ stage: 'queued' })
 
   let failures = 0
