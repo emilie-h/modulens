@@ -31,7 +31,7 @@ body {
   /* One pass of the playhead, and the margins around the music. */
   --sweep: 4s;
   display: flex;
-  flex: 1;
+  min-height: calc(100svh - 4rem); /* fills the first screen, under the header */
   flex-direction: column;
   justify-content: center; /* spare height is shared above and below, on tall screens */
   overflow: hidden;
@@ -188,6 +188,29 @@ body {
   }
   .progress::-moz-progress-bar {
     @apply rounded-full bg-accent;
+  }
+  .text-link {
+    @apply text-accent underline underline-offset-2 hover:text-white;
+  }
+  /* One question of the main page, which opens to show its answer. */
+  .question {
+    @apply border-b border-edge;
+  }
+  .question summary {
+    @apply flex cursor-pointer list-none items-center justify-between gap-4 py-4 font-semibold;
+  }
+  .question summary::-webkit-details-marker {
+    @apply hidden;
+  }
+  .question summary::after {
+    content: '+';
+    @apply text-2xl leading-none text-accent;
+  }
+  .question[open] summary::after {
+    content: '−';
+  }
+  .question p {
+    @apply pb-4 text-muted;
   }
   .chip {
     @apply cursor-pointer rounded-lg px-3 py-2 text-sm font-medium transition;

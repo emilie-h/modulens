@@ -25,6 +25,7 @@ server/*.musicxml
 *.tfstate
 *.tfstate.*
 *.tfvars
+!infra/pdf-lambda/live.auto.tfvars
 *.tfplan
 
 # Written by infra/pdf-lambda/deploy.py

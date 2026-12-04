@@ -7,6 +7,11 @@ Parameters:
     # Repositories created after 2026-07-15 include numeric IDs in the OIDC subject.
     # Only jobs in the "production" environment of this repository can deploy.
     Default: repo:emilie-h@93985466/modulens@1479415844:environment:production
+  ConnectSources:
+    Type: String
+    # What the web page may send requests to. For PDF input: the two addresses of the
+    # recognition service, separated by a space (infra/pdf-lambda/README.md).
+    Default: "'none'"
   CreateOidcProvider:
     Type: String
     AllowedValues: ['true', 'false']
@@ -68,7 +73,7 @@ Resources:
         Name: !Sub '${AWS::StackName}-${AWS::Region}-security'
         SecurityHeadersConfig:
           ContentSecurityPolicy:
-            ContentSecurityPolicy: "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; worker-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            ContentSecurityPolicy: !Sub "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; worker-src 'self'; connect-src ${ConnectSources}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
             Override: true
           ContentTypeOptions:
             Override: true
