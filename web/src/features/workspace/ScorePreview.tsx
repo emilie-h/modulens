@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import type { RenderRequest, RenderResponse } from './renderer.worker'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { PlaybackBar } from '../playback/PlaybackBar'
+import { usePlayback } from '../playback/usePlayback'
+import type { PlaybackResponse, RenderRequest, RenderResponse } from './renderer.worker'
 
 interface Rendered {
   url: string
@@ -7,19 +9,34 @@ interface Rendered {
   pageCount: number
 }
 
-export function ScorePreview({ xml }: { xml: string }) {
+interface Props {
+  xml: string
+  /** Extra controls for the bar above the score. */
+  controls?: ReactNode
+}
+
+export function ScorePreview({ xml, controls }: Props) {
   const worker = useRef<Worker | null>(null)
   const latest = useRef(0)
   const [page, setPage] = useState(1)
   const [rendered, setRendered] = useState<Rendered>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(true)
+  const playback = usePlayback(worker, xml)
+  // The worker is set up once, so it reaches the newest handler through a ref.
+  const receive = useRef(playback.receive)
+  receive.current = playback.receive
+  const { cursor, playing } = playback
 
   useEffect(() => {
     const instance = new Worker(new URL('./renderer.worker.ts', import.meta.url), {
       type: 'module',
     })
-    instance.onmessage = ({ data }: MessageEvent<RenderResponse>) => {
+    instance.onmessage = ({ data }: MessageEvent<RenderResponse | PlaybackResponse>) => {
+      if ('midi' in data || 'failed' in data) {
+        receive.current(data)
+        return
+      }
       if (data.id !== latest.current) return // a newer request replaced this one
       setBusy(false)
       if ('error' in data) {
@@ -55,21 +72,57 @@ export function ScorePreview({ xml }: { xml: string }) {
 
   const pageCount = rendered?.pageCount ?? 1
 
+  // Turn the page with the music.
+  useEffect(() => {
+    if (cursor) setPage(cursor.page)
+  }, [cursor?.page, playing])
+
   return (
     <div>
-      <div className="min-h-96 overflow-hidden rounded-2xl bg-white">
+      <PlaybackBar playback={playback} page={page}>
+        {controls}
+      </PlaybackBar>
+      <div className="min-h-96 overflow-hidden rounded-b-2xl bg-white pt-2">
         {error ? (
           <p role="alert" className="p-12 text-center text-rose-700">
             {error}
           </p>
         ) : rendered ? (
-          <img
-            data-testid="score-page"
-            data-busy={busy}
-            src={rendered.url}
-            alt={`Score page ${rendered.page} of ${pageCount}`}
-            className={`block w-full transition-opacity ${busy ? 'opacity-50' : ''}`}
-          />
+          <div
+            className="relative cursor-pointer"
+            title="Click a bar to jump to it"
+            onClick={(e) => {
+              if (busy) return
+              const box = e.currentTarget.getBoundingClientRect()
+              playback.jump({
+                page: rendered.page,
+                x: (e.clientX - box.left) / box.width,
+                y: (e.clientY - box.top) / box.height,
+              })
+            }}
+          >
+            <img
+              data-testid="score-page"
+              data-busy={busy}
+              src={rendered.url}
+              alt={`Score page ${rendered.page} of ${pageCount}`}
+              className={`block w-full transition-opacity ${busy ? 'opacity-50' : ''}`}
+            />
+            {cursor && cursor.page === rendered.page && !busy && (
+              <div
+                ref={keepInView}
+                data-testid="play-cursor"
+                aria-hidden="true"
+                className="play-cursor"
+                style={{
+                  left: `${cursor.left * 100}%`,
+                  width: `${(cursor.right - cursor.left) * 100}%`,
+                  top: `${cursor.top * 100}%`,
+                  height: `${(cursor.bottom - cursor.top) * 100}%`,
+                }}
+              />
+            )}
+          </div>
         ) : (
           <p className="p-12 text-center text-slate-500">Drawing your score…</p>
         )}
@@ -99,4 +152,12 @@ export function ScorePreview({ xml }: { xml: string }) {
       )}
     </div>
   )
+}
+
+/** Scrolls only when the line of music being played is off the screen. */
+function keepInView(cursor: HTMLDivElement | null) {
+  if (!cursor) return
+  const { top, bottom } = cursor.getBoundingClientRect()
+  // The header and the playback controls cover the top of the window.
+  if (top < 140 || bottom > window.innerHeight) cursor.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }

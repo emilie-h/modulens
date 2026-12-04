@@ -1,0 +1,48 @@
+#!/bin/bash
+set -euxo pipefail
+
+# The automatic stop comes first, so it holds even if the setup below fails.
+cat > /etc/systemd/system/autostop.service <<'EOF'
+[Unit]
+Description=Stop the server to save money
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl poweroff
+EOF
+cat > /etc/systemd/system/autostop.timer <<'EOF'
+[Unit]
+Description=Stop the server a while after every start
+[Timer]
+OnBootSec=${auto_stop_minutes}min
+AccuracySec=10s
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now autostop.timer
+
+# Swap on disk, so that a long score slows a 4 GB server down instead of crashing it.
+dd if=/dev/zero of=/swapfile bs=1M count=4096
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+
+dnf install -y docker git
+systemctl enable --now docker
+git clone --depth 1 --branch '${branch}' https://github.com/emilie-h/modulens.git /opt/modulens
+docker build --tag modulens-server /opt/modulens/server
+# The service is reachable only from the server itself, through the web page.
+docker run --detach --name modulens --restart unless-stopped \
+  --publish 127.0.0.1:8000:8000 --memory 3g \
+  --env MODULENS_UPLOADS_PER_HOUR=30 \
+  modulens-server
+
+# A copy of the web app that sends PDFs to the service above.
+web() {
+  docker run --network host --volume /opt/modulens:/src --workdir /src/web \
+    --env VITE_PDF_SERVICE_URL=/api "$@"
+}
+web --rm node:24-slim sh -c 'npm ci && npm run build'
+web --detach --name web --restart unless-stopped node:24-slim \
+  npx vite preview --host 0.0.0.0 --port 80 --strictPort

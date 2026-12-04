@@ -19,3 +19,10 @@ design/
 # Output of server/scripts/pdf_to_musicxml.py on local scores
 server/*.musicxml
 *.symbols.json
+
+# Terraform: local state can hold secrets
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan

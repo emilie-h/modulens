@@ -30,20 +30,18 @@ body {
 .hero {
   /* One pass of the playhead, and the margins around the music. */
   --sweep: 4s;
-  --side: max(4%, calc(50% - 16rem));
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
+  display: flex;
   flex: 1;
-  min-height: 42rem;
-  padding-bottom: 15rem; /* room for the staff */
+  flex-direction: column;
+  justify-content: center; /* spare height is shared above and below, on tall screens */
+  overflow: hidden;
+  padding-bottom: 1rem;
 }
 
 .music {
-  position: absolute;
-  right: var(--side);
-  bottom: 1rem;
-  left: var(--side);
+  position: relative; /* the playhead is placed over it */
+  width: min(92%, 32rem);
+  margin: clamp(1.5rem, 5vh, 4rem) auto 0;
   color: rgb(172 167 184 / 0.35); /* staff and bar lines */
 }
 
@@ -151,6 +149,33 @@ body {
   }
   .drop-icon {
     @apply mx-auto flex size-14 items-center justify-center rounded-2xl bg-accent/15 text-3xl text-accent;
+  }
+  /* Marks the bar being played. Multiplying keeps the notes under it black. */
+  .play-cursor {
+    @apply pointer-events-none absolute bg-accent/35 mix-blend-multiply;
+  }
+  /* The progress line, which is also the way to move through the score. */
+  .timeline {
+    @apply block h-4 w-full cursor-pointer appearance-none bg-transparent disabled:cursor-default;
+    --played: 0%;
+    --line: linear-gradient(90deg, var(--color-accent) var(--played), var(--color-edge) var(--played));
+  }
+  .timeline::-webkit-slider-runnable-track {
+    @apply h-1;
+    background: var(--line);
+  }
+  .timeline::-webkit-slider-thumb {
+    @apply -mt-1.5 size-4 appearance-none rounded-full bg-accent;
+  }
+  .timeline::-moz-range-track {
+    @apply h-1;
+    background: var(--line);
+  }
+  .timeline::-moz-range-thumb {
+    @apply size-4 rounded-full border-0 bg-accent;
+  }
+  .timeline:disabled::-webkit-slider-thumb {
+    @apply invisible;
   }
   .progress {
     @apply block h-3 w-full appearance-none overflow-hidden rounded-full border-0 bg-white/10;

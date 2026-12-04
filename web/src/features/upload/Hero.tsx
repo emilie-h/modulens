@@ -16,8 +16,7 @@ export function Hero({ dragging, onFile, onSample }: Props) {
 
   return (
     <div className="hero">
-      <Playhead />
-      <div className="relative mx-auto max-w-4xl px-5 pt-10 text-center sm:pt-14">
+      <div className="mx-auto w-full max-w-4xl px-5 pt-10 text-center sm:pt-14">
         <h1 className="text-5xl leading-[1.05] font-extrabold tracking-tight text-balance sm:text-7xl lg:text-8xl">
           Play every score{' '}
           <span className="block">
@@ -70,12 +69,8 @@ export function Hero({ dragging, onFile, onSample }: Props) {
             Try the sample <span aria-hidden="true" className="ml-2">→</span>
           </button>
         </div>
-        {PDF_SERVICE && (
-          <p className="mt-3 text-sm text-muted/80">
-            PDFs are sent to the recognition service to be read. Other files stay on your device.
-          </p>
-        )}
       </div>
+      <Playhead />
     </div>
   )
 }

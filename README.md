@@ -30,15 +30,20 @@ cd server
   MuseScore 3, transposing instruments and chord symbols are covered only by small test cases.
 - PDF input, with a progress bar, through the recognition service. Up to 20 MB and 12 pages.
   Notes and words can be misread, and bars of the wrong length are listed as warnings.
-- Transpose by key or semitones, with extra octaves
+- Transpose a semitone at a time with the − and + buttons beside the playback controls, up to
+  two octaves either way. The resulting key is shown next to them.
 - Preview of the original and transposed score
+- Playback that highlights the bar being played and turns the pages, with looping. Click a bar
+  to jump to it. It carries on from the same place when you switch between original and
+  transposed. All parts use one soft,
+  piano-like sound made in the browser, and percussion is not played.
 - Download as MusicXML, compressed MusicXML (`.mxl`), PDF or MIDI, or as MuseScore when the
   input was a MuseScore file. The MuseScore download edits your original file, so layout and
   styling are kept. The PDF holds pictures of the pages, so its text cannot be selected.
 
 ## Not built yet
 
-MuseScore export from MusicXML or PDF input, audio export, playback and A/B comparison,
+MuseScore export from MusicXML or PDF input, audio export, instrument sounds,
 instrument presets, and the full landing page. PDF input is not online yet: a build offers it
 only when `VITE_PDF_SERVICE_URL` is set.
 
@@ -96,6 +101,8 @@ size, sends security headers and hides internal errors. Settings are environment
 | `MODULENS_MAX_JOBS` | 20 | Jobs kept at once, beyond that it answers 503 |
 | `MODULENS_TRUST_PROXY` | false | Set to `true` only behind your own proxy, which must add `X-Forwarded-For` |
 | `MODULENS_SOURCE_URL` | this repository | What `GET /source` points to |
+
+To test it on AWS, reachable only from your own address, see [infra/pdf-server](infra/pdf-server/README.md) (Terraform).
 
 It runs one worker and keeps jobs in memory, so run one copy. Put a proxy with HTTPS in front.
 homr is AGPL-3.0, see `server/NOTICE.md` before putting this online.

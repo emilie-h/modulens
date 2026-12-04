@@ -23,6 +23,10 @@ const drawn = () =>
 const preview = () => page.locator('section')
 
 await page.goto(process.env.APP_URL ?? 'http://localhost:5173/')
+/** Three semitones up from G major is B flat major. */
+async function raiseToBFlat() {
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Raise semitones' }).click()
+}
 let started = Date.now()
 await page.getByLabel('Choose a score file').setInputFiles(score)
 await drawn()
@@ -31,7 +35,7 @@ await preview().screenshot({ path: join(shots, 'm1-original.png') })
 
 const old = await page.getByTestId('score-page').getAttribute('src')
 started = Date.now()
-await page.getByLabel('New key').selectOption('-2')
+await raiseToBFlat()
 await page.waitForFunction(
   (src) => document.querySelector('[data-testid="score-page"]')?.getAttribute('src') !== src,
   old,
@@ -42,6 +46,7 @@ await preview().screenshot({ path: join(shots, 'm2-transposed.png') })
 console.log('notices:', await page.locator('aside ul li').allTextContents())
 
 for (const [button, extension] of [['Download MuseScore', '.mscz'], ['Download MusicXML', '.musicxml']]) {
+  await page.getByLabel('Download as').selectOption(extension === '.mscz' ? 'musescore' : 'musicxml')
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     page.getByRole('button', { name: button }).click(),
@@ -60,7 +65,7 @@ for (const [button, extension] of [['Download MuseScore', '.mscz'], ['Download M
     await page.getByRole('button', { name: 'Open another file' }).click()
     await page.getByLabel('Choose a score file').setInputFiles(score)
     await drawn()
-    await page.getByLabel('New key').selectOption('-2')
+    await raiseToBFlat()
     await drawn()
   }
 }
