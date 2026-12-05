@@ -30,7 +30,23 @@ Conditions:
 Resources:
   SiteBucket:
     Type: AWS::S3::Bucket
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_18
+            comment: >-
+              No access logs: the privacy policy says that none are kept. Only CloudFront can
+              read the bucket.
     Properties:
+      # An overwritten page can be brought back for a month.
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: forget-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 30
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -109,6 +125,19 @@ Resources:
 
   Distribution:
     Type: AWS::CloudFront::Distribution
+    Metadata:
+      checkov:
+        skip:
+          - id: CKV_AWS_86
+            comment: 'No access logs: the privacy policy says that none are kept.'
+          - id: CKV_AWS_174
+            comment: >-
+              The minimum TLS version cannot be set with the cloudfront.net certificate. Revisit
+              when the site gets its own domain.
+          - id: CKV_AWS_68
+            comment: >-
+              No WAF: the site is static files, and a web ACL is paid for. PDF uploads are
+              guarded by a robot check and limits (infra/pdf-lambda).
     Properties:
       DistributionConfig:
         Enabled: true
