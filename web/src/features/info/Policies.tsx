@@ -3,9 +3,11 @@
  * really do (server/, infra/): change them together.
  */
 import { useState, type ReactNode } from 'react'
+import { BOT_CHECK } from '../../core/botCheck'
 import { PDF_SERVICE, PDF_STORAGE } from '../../core/pdfService'
 
 const SOURCE_URL = 'https://github.com/emilie-h/modulens'
+const TURNSTILE_PRIVACY_URL = 'https://www.cloudflare.com/turnstile-privacy-policy/'
 // Encoded, so that programs collecting addresses from the code or the built site pass over it.
 const ENCODED_EMAIL = 'YnJlc3NvdWRlbWlsaWVAaWsubWU='
 
@@ -47,7 +49,21 @@ const PRIVACY: Part[] = [
   ],
   [
     'Who receives it',
-    'Our hosting provider, which processes it for us. Where data leaves the EU or EEA, it is protected by safeguards the GDPR recognises, such as standard contractual clauses. We do not sell your data.',
+    <>
+      Our hosting provider, which processes it for us.{' '}
+      {BOT_CHECK && (
+        <>
+          When you upload a PDF, Cloudflare checks that you are not a robot, and receives your IP
+          address and technical data about your browser (
+          <a className="text-link" href={TURNSTILE_PRIVACY_URL} rel="noreferrer">
+            Turnstile privacy notice
+          </a>
+          ).{' '}
+        </>
+      )}
+      Where data leaves the EU or EEA, it is protected by safeguards the GDPR recognises, such as
+      standard contractual clauses. We do not sell your data.
+    </>,
   ],
   [
     'How long it is kept',

@@ -16,6 +16,7 @@ const CSP = [
   "font-src 'self'",
   "worker-src 'self'",
   "connect-src 'none'",
+  "frame-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
 ].join('; ')
@@ -30,6 +31,8 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 }
 
+const BOT_CHECK_ORIGIN = 'https://challenges.cloudflare.com'
+
 /** Lets a policy reach the PDF service the app was built for, and its upload storage. */
 function allowService(policy: string, ...addresses: string[]): string {
   const sources = addresses
@@ -37,6 +40,12 @@ function allowService(policy: string, ...addresses: string[]): string {
     .map((address) => (address.startsWith('/') ? "'self'" : new URL(address).origin))
   if (!sources.length) return policy
   return policy.replace("connect-src 'none'", `connect-src ${sources.join(' ')}`)
+}
+
+/** Lets a build with a robot check (src/core/botCheck.ts) load Cloudflare's widget. */
+function allowBotCheck(policy: string, siteKey?: string): string {
+  if (!siteKey) return policy
+  return policy.replace(/(script|frame)-src [^;]+/g, `$& ${BOT_CHECK_ORIGIN}`)
 }
 
 const cspMetaTag = (policy: string): Plugin => ({
@@ -54,9 +63,10 @@ const cspMetaTag = (policy: string): Plugin => ({
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, import.meta.dirname)
   const services = [env.VITE_PDF_SERVICE_URL ?? '', env.VITE_PDF_STORAGE_URL ?? '']
-  const policy = SECURITY_HEADERS['Content-Security-Policy']
+  const forBuild = (policy: string) =>
+    allowBotCheck(allowService(policy, ...services), env.VITE_TURNSTILE_SITE_KEY)
   return {
-    plugins: [react(), tailwindcss(), cspMetaTag(allowService(CSP, ...services))],
+    plugins: [react(), tailwindcss(), cspMetaTag(forBuild(CSP))],
     // /api reaches the recognition service on this machine: python -m app.api (in server/).
     server: {
       proxy: {
@@ -64,7 +74,10 @@ export default defineConfig(({ mode }) => {
       },
     },
     preview: {
-      headers: { ...SECURITY_HEADERS, 'Content-Security-Policy': allowService(policy, ...services) },
+      headers: {
+        ...SECURITY_HEADERS,
+        'Content-Security-Policy': forBuild(SECURITY_HEADERS['Content-Security-Policy']),
+      },
     },
     worker: { format: 'es' },
     // Verovio embeds its WebAssembly and is large by nature.

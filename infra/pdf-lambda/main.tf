@@ -51,6 +51,17 @@ variable "origins" {
   default     = ["http://localhost:5173", "http://localhost:4173", "http://localhost:5180"]
 }
 
+variable "turnstile_parameter" {
+  description = "Systems Manager parameter holding the Turnstile secret. Empty: no robot check."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.turnstile_parameter == "" || startswith(var.turnstile_parameter, "/")
+    error_message = "The name of the parameter starts with a slash."
+  }
+}
+
 variable "memory_mb" {
   description = "Memory of the worker. New accounts are limited to 3008."
   type        = number
@@ -245,8 +256,10 @@ resource "aws_s3_bucket_notification" "uploads" {
 # Permissions: each function gets only what it does
 
 locals {
+  secret_arn = "arn:aws:ssm:${var.region}:${data.aws_caller_identity.current.account_id}:parameter${var.turnstile_parameter}"
+
   roles = {
-    api = [
+    api = concat([
       {
         Effect   = "Allow"
         Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
@@ -255,7 +268,11 @@ locals {
       # Putting uploads is what lets the function sign upload forms.
       { Effect = "Allow", Action = ["s3:PutObject"], Resource = ["${aws_s3_bucket.files.arn}/uploads/*"] },
       { Effect = "Allow", Action = ["s3:GetObject"], Resource = ["${aws_s3_bucket.files.arn}/results/*"] },
-    ]
+      ], [
+      # The secret of the robot check, if there is one.
+      for arn in var.turnstile_parameter == "" ? [] : [local.secret_arn] :
+      { Effect = "Allow", Action = ["ssm:GetParameter"], Resource = [arn] }
+    ])
     switch = [
       { Effect = "Allow", Action = ["lambda:PutFunctionConcurrency"], Resource = [local.api_arn] },
     ]
@@ -349,7 +366,7 @@ data "archive_file" "api" {
   output_path = "${path.module}/.terraform/api.zip"
 
   dynamic "source" {
-    for_each = ["app/__init__.py", "app/cloud_store.py", "app/lambda_api.py"]
+    for_each = ["app/__init__.py", "app/cloud_store.py", "app/lambda_api.py", "app/turnstile.py"]
     content {
       filename = source.value
       content  = file("${path.module}/../../server/${source.value}")
@@ -382,6 +399,10 @@ resource "aws_lambda_function" "api" {
       UPLOADS_PER_HOUR = var.uploads_per_hour
       UPLOADS_PER_DAY  = var.uploads_per_day
       MONTHLY_SECONDS  = local.monthly_seconds
+
+      TURNSTILE_PARAMETER = var.turnstile_parameter
+      # The robot check has to be passed on one of these pages.
+      TURNSTILE_HOSTNAMES = join(",", [for origin in var.origins : regex("^https?://([^/:]+)", origin)[0]])
     }
   }
 

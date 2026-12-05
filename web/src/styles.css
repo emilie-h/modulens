@@ -27,6 +27,15 @@ body {
   background: radial-gradient(ellipse 50rem 32rem at 50% 0%, rgb(181 123 211 / 0.17), transparent) no-repeat;
 }
 
+/* The robot check, which only takes room when it asks for a click (core/botCheck.ts). */
+.bot-check {
+  position: fixed;
+  bottom: 1.5rem;
+  left: 50%;
+  z-index: 30;
+  transform: translateX(-50%);
+}
+
 .hero {
   /* One pass of the playhead, and the margins around the music. */
   --sweep: 4s;

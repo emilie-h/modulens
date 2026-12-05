@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { BOT_CHECK, requestToken } from './core/botCheck'
 import { loadDocument } from './core/document'
 import { MAX_FILE_BYTES } from './core/musicxml/load'
 import { ScoreError } from './core/musicxml/xml'
@@ -54,10 +55,11 @@ export function App() {
     const controller = new AbortController()
     running.current = controller
     setError('')
-    setConversion({ fileName: file.name, progress: { stage: 'uploading' } })
+    setConversion({ fileName: file.name, progress: { stage: BOT_CHECK ? 'checking' : 'uploading' } })
     try {
       const { musicXml, warnings } = await convertPdf(file, {
         signal: controller.signal,
+        verify: BOT_CHECK ? requestToken : undefined,
         onProgress: (progress) => {
           if (!controller.signal.aborted) setConversion({ fileName: file.name, progress })
         },
