@@ -25,6 +25,7 @@ Parameters:
 
 Conditions:
   NeedsOidcProvider: !Equals [!Ref CreateOidcProvider, 'true']
+  HasBotCheck: !Not [!Equals [!Ref BotCheckOrigin, '']]
 
 Resources:
   SiteBucket:
@@ -78,16 +79,33 @@ Resources:
         Name: !Sub '${AWS::StackName}-${AWS::Region}-security'
         SecurityHeadersConfig:
           ContentSecurityPolicy:
-            ContentSecurityPolicy: !Sub "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' ${BotCheckOrigin}; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; worker-src 'self'; connect-src ${ConnectSources}; frame-src 'self' ${BotCheckOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            ContentSecurityPolicy: !Sub
+              - "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' ${BotCheckOrigin}; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; worker-src 'self'; connect-src ${ConnectSources}; frame-src ${FrameSources}; object-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types default; frame-ancestors 'none'"
+              - FrameSources: !If [HasBotCheck, !Ref BotCheckOrigin, "'none'"]
             Override: true
           ContentTypeOptions:
             Override: true
           ReferrerPolicy:
             ReferrerPolicy: no-referrer
             Override: true
-          StrictTransportSecurity:
-            AccessControlMaxAgeSec: 31536000
+          FrameOptions:
+            FrameOption: DENY
             Override: true
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 63072000
+            IncludeSubdomains: true
+            Override: true
+        CustomHeadersConfig:
+          Items:
+            - Header: Cross-Origin-Opener-Policy
+              Value: same-origin
+              Override: true
+            - Header: Cross-Origin-Resource-Policy
+              Value: same-origin
+              Override: true
+            - Header: Permissions-Policy
+              Value: accelerometer=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), serial=(), usb=()
+              Override: true
 
   Distribution:
     Type: AWS::CloudFront::Distribution

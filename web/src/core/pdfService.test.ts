@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { keepToken, takeToken } from './botCheck'
 import { convertPdf, progressFraction, progressLabel, type PdfProgress } from './pdfService'
 
 /** Answers requests in order with the given responses; an Error stands for a network failure. */
@@ -55,24 +56,22 @@ describe('convertPdf', () => {
     expect([...(sent[1]![1].body as FormData).keys()]).toEqual(['key', 'policy', 'file'])
   })
 
-  it('asks for the robot check first, and sends its token', async () => {
+  it('sends the token of the robot check with the request', async () => {
     const sent: unknown[] = []
-    const seen: PdfProgress[] = []
     const send = (async (_url: string, init: RequestInit) => {
       sent.push(init.body)
       return json({ error: 'The robot check failed. Try again.' }, 403)
     }) as unknown as typeof fetch
     const result = convertPdf(new Blob(['%PDF-1.7']), {
       signal: new AbortController().signal,
-      onProgress: (p) => seen.push(p),
+      onProgress: () => {},
       base: '/api',
       toStorage: true,
-      verify: async () => 'passed',
+      token: 'passed',
       fetch: send,
     })
     await expect(result).rejects.toThrow('robot check failed')
     expect(sent).toEqual(['{"size":8,"token":"passed"}'])
-    expect(seen).toEqual([{ stage: 'checking' }, { stage: 'uploading' }])
   })
 
   it('uploads, follows the progress and returns the score', async () => {
@@ -120,7 +119,6 @@ describe('convertPdf', () => {
 describe('progress', () => {
   it('only ever moves forward', () => {
     const steps: PdfProgress[] = [
-      { stage: 'checking' },
       { stage: 'uploading' },
       { stage: 'queued' },
       { stage: 'reading', done: 0, total: 0 },
@@ -137,5 +135,15 @@ describe('progress', () => {
   it('names the current step', () => {
     expect(progressLabel({ stage: 'reading', done: 1, total: 3 })).toContain('page 2 of 3')
     expect(progressLabel({ stage: 'reading', done: 3, total: 3 })).toContain('lyrics')
+  })
+})
+
+describe('the token of the robot check', () => {
+  it('is used once, and not when it is too old', () => {
+    keepToken('a', 0)
+    expect(takeToken(1000)).toBe('a')
+    expect(takeToken(1000)).toBeUndefined()
+    keepToken('b', 0)
+    expect(takeToken(5 * 60 * 1000)).toBeUndefined()
   })
 })

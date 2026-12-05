@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BOT_CHECK, requestToken } from './core/botCheck'
+import { BOT_CHECK, takeToken } from './core/botCheck'
 import { loadDocument } from './core/document'
 import { MAX_FILE_BYTES } from './core/musicxml/load'
 import { ScoreError } from './core/musicxml/xml'
@@ -8,6 +8,7 @@ import { Faq } from './features/info/Faq'
 import { PolicyPage, isPolicy } from './features/info/Policies'
 import { SiteFooter } from './features/info/SiteFooter'
 import { clearHash, useHash } from './features/info/useHash'
+import { PdfCheck } from './features/upload/BotCheck'
 import { Hero } from './features/upload/Hero'
 import { PdfConversion } from './features/upload/PdfConversion'
 import { usePageDrop } from './features/upload/usePageDrop'
@@ -18,6 +19,7 @@ import type { ScoreDocument } from './core/document'
 export function App() {
   const [score, setScore] = useState<{ id: number; document: ScoreDocument; notes: string[] }>()
   const [conversion, setConversion] = useState<{ fileName: string; progress: PdfProgress }>()
+  const [unchecked, setUnchecked] = useState<File>() // a PDF waiting for the robot check
   const [error, setError] = useState('')
   const running = useRef<AbortController>(null)
 
@@ -36,6 +38,7 @@ export function App() {
     running.current?.abort()
     running.current = null
     setConversion(undefined)
+    setUnchecked(undefined)
   }
 
   function goHome() {
@@ -47,19 +50,24 @@ export function App() {
     setError('')
   }
 
-  async function openPdf(file: File) {
+  async function openPdf(file: File, token = BOT_CHECK ? takeToken() : undefined) {
     if (file.size > MAX_PDF_BYTES) {
       setError('This PDF is larger than 20 MB.')
+      return
+    }
+    setUnchecked(BOT_CHECK && !token ? file : undefined)
+    if (BOT_CHECK && !token) {
+      setError('')
       return
     }
     const controller = new AbortController()
     running.current = controller
     setError('')
-    setConversion({ fileName: file.name, progress: { stage: BOT_CHECK ? 'checking' : 'uploading' } })
+    setConversion({ fileName: file.name, progress: { stage: 'uploading' } })
     try {
       const { musicXml, warnings } = await convertPdf(file, {
         signal: controller.signal,
-        verify: BOT_CHECK ? requestToken : undefined,
+        token,
         onProgress: (progress) => {
           if (!controller.signal.aborted) setConversion({ fileName: file.name, progress })
         },
@@ -88,8 +96,8 @@ export function App() {
 
   const dragging = usePageDrop(openFile)
   const hash = useHash()
-  const policy = !score && !conversion && isPolicy(hash) ? hash : undefined
-  const away = Boolean(score || conversion || policy)
+  const policy = !score && !conversion && !unchecked && isPolicy(hash) ? hash : undefined
+  const away = Boolean(score || conversion || unchecked || policy)
 
   // A file can be dropped while reading far down the main page: show what happens to it.
   useEffect(() => {
@@ -129,6 +137,16 @@ export function App() {
         <PdfConversion
           fileName={conversion.fileName}
           progress={conversion.progress}
+          onCancel={cancelConversion}
+        />
+      ) : unchecked ? (
+        <PdfCheck
+          fileName={unchecked.name}
+          onToken={(token) => openPdf(unchecked, token)}
+          onProblem={(message) => {
+            setUnchecked(undefined)
+            setError(message)
+          }}
           onCancel={cancelConversion}
         />
       ) : score ? (

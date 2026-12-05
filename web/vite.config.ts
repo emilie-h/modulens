@@ -10,15 +10,19 @@ import { defineConfig, loadEnv, type Plugin } from 'vite'
  */
 const CSP = [
   "default-src 'none'",
-  "script-src 'self' 'wasm-unsafe-eval'", // Verovio is WebAssembly
+  "script-src 'self' 'wasm-unsafe-eval'", // Verovio is WebAssembly; text still cannot run as code
   "style-src 'self'",
   "img-src 'self' blob: data:", // score previews and the tab icon
   "font-src 'self'",
   "worker-src 'self'",
   "connect-src 'none'",
-  "frame-src 'self'",
+  "frame-src 'none'",
+  "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
+  // No text becomes HTML or script, whatever the code does (src/core/trustedTypes.ts).
+  "require-trusted-types-for 'script'",
+  "trusted-types default",
 ].join('; ')
 
 /**
@@ -29,6 +33,13 @@ const SECURITY_HEADERS = {
   'Content-Security-Policy': `${CSP}; frame-ancestors 'none'`,
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY', // frame-ancestors, for browsers that do not read it
+  // Other sites get no hold on this window, and cannot load its files into theirs.
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  // The app asks for none of these, so nothing in it may.
+  'Permissions-Policy':
+    'accelerometer=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), serial=(), usb=()',
 }
 
 const BOT_CHECK_ORIGIN = 'https://challenges.cloudflare.com'
@@ -45,7 +56,9 @@ function allowService(policy: string, ...addresses: string[]): string {
 /** Lets a build with a robot check (src/core/botCheck.ts) load Cloudflare's widget. */
 function allowBotCheck(policy: string, siteKey?: string): string {
   if (!siteKey) return policy
-  return policy.replace(/(script|frame)-src [^;]+/g, `$& ${BOT_CHECK_ORIGIN}`)
+  return policy
+    .replace(/script-src [^;]+/, `$& ${BOT_CHECK_ORIGIN}`)
+    .replace("frame-src 'none'", `frame-src ${BOT_CHECK_ORIGIN}`)
 }
 
 const cspMetaTag = (policy: string): Plugin => ({
