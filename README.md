@@ -3,6 +3,66 @@
 Transpose a score to another key in the browser. No account. Score files stay on your device;
 only PDFs are sent to the recognition service to be read.
 
+**Live:** <https://dht7ccjpw1giu.cloudfront.net>
+
+[![CI](https://github.com/emilie-h/modulens/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/emilie-h/modulens/actions/workflows/ci.yml)
+[![Security](https://github.com/emilie-h/modulens/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/emilie-h/modulens/actions/workflows/security.yml)
+
+## How it runs
+
+```mermaid
+flowchart LR
+  subgraph GitHub
+    actions[GitHub Actions]
+  end
+  browser((Browser))
+  turnstile[Cloudflare Turnstile]
+  subgraph AWS
+    cdn[CloudFront] --> site[(S3: website)]
+    api[API Lambda]
+    table[(DynamoDB: jobs, limits)]
+    files[(S3: PDFs and results)]
+    queue[SQS queue]
+    worker[Worker Lambda: reads the score]
+    alarm[Flood alarm] --> switch[Switch Lambda]
+  end
+  actions -- "OIDC, no stored keys" --> site
+  browser --> cdn
+  browser -- robot check --> turnstile
+  browser -- "ask to upload, ask for progress" --> api
+  api -- verify token --> turnstile
+  api --> table
+  browser -- "signed upload" --> files
+  files --> queue --> worker
+  worker --> files
+  worker --> table
+  api -. too many requests .-> alarm
+  switch -. turns off .-> api
+```
+
+| Area | What is used |
+| --- | --- |
+| Delivery | GitHub Actions: tests, browser smoke test, build, deploy of the website, check of the live security headers |
+| Infrastructure as code | CloudFormation for the website ([infra/hosting.yml](infra/hosting.yml)), Terraform for the PDF service ([infra/pdf-lambda](infra/pdf-lambda/README.md)), deployed from a computer for now |
+| Security checks | CodeQL, gitleaks, dependency review, pip-audit, npm audit, checkov, OWASP ZAP, SBOM |
+| Cost control | Upload limits, a monthly reading budget, and a switch that turns the service off under a flood of requests |
+
+## Decisions and lessons
+
+- **No server to pay for.** Reading a PDF takes minutes and gigabytes of memory but happens
+  rarely, so it runs on Lambda behind a queue. An always-on machine would use up the account's
+  credit, which the website shares.
+- **Limit the bill before opening the door.** The monthly budget and the flood switch were built
+  and tried on a private copy before PDF upload became public.
+- **Secrets stay out of files.** GitHub signs in to AWS with OIDC. The robot check's secret is in
+  AWS Systems Manager, so it is neither in Git nor in Terraform's state.
+- **Order matters when tightening headers.** Requiring Trusted Types would have broken the build
+  already online, so the new website was uploaded first and the hosting stack updated after it.
+  The deploy's header check failed in between, as it should.
+- **Accepted risks are written down.** Skipped scanner findings carry their reason
+  ([server/pip-audit-ignore.txt](server/pip-audit-ignore.txt), and the template), and the ignored
+  vulnerabilities come back on their review date.
+
 ## Run it locally
 
 Needs Node.js 24 (the version it was built and tested with).
