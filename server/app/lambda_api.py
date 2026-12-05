@@ -88,6 +88,7 @@ def _answer(status: int, body: Any, content_type: str = "application/json") -> d
             "Cache-Control": "no-store",
             "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
             "Referrer-Policy": "no-referrer",
+            "Strict-Transport-Security": "max-age=63072000",
         },
         "body": body if isinstance(body, str) else json.dumps(body),
     }

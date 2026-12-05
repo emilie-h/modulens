@@ -17,7 +17,6 @@ export const PDF_STORAGE: string = import.meta.env.VITE_PDF_STORAGE_URL || ''
 export const MAX_PDF_BYTES = 20 * 1024 * 1024
 
 export type PdfProgress =
-  | { stage: 'checking' }
   | { stage: 'uploading' }
   | { stage: 'queued' }
   /** `total` is 0 until the pages have been counted. */
@@ -34,8 +33,8 @@ interface Options {
   base?: string
   /** Whether the service hands out a form for uploading to storage. */
   toStorage?: boolean
-  /** Gets the token of a passed robot check (botCheck.ts), if the service asks for one. */
-  verify?: (signal: AbortSignal) => Promise<string>
+  /** The token of a passed robot check (botCheck.ts), if the service asks for one. */
+  token?: string
   pollMilliseconds?: number
   fetch?: typeof fetch
 }
@@ -97,16 +96,11 @@ export async function convertPdf(file: Blob, options: Options): Promise<PdfResul
     if (!response.ok) throw new ScoreError(NOT_UPLOADED)
   }
 
-  let token: string | undefined
-  if (toStorage && options.verify) {
-    onProgress({ stage: 'checking' })
-    token = await options.verify(signal)
-  }
   onProgress({ stage: 'uploading' })
   const created = await request('/jobs', {
     method: 'POST',
     headers: { 'Content-Type': toStorage ? 'application/json' : 'application/pdf' },
-    body: toStorage ? JSON.stringify({ size: file.size, token }) : file,
+    body: toStorage ? JSON.stringify({ size: file.size, token: options.token }) : file,
   })
   if (!created.ok) throw await failure(created)
   const { id, upload } = (await created.json()) as { id: string; upload?: UploadForm }
@@ -179,7 +173,6 @@ const SECONDS_PER_STEP = 40
  */
 export function progressFraction(progress: PdfProgress, secondsInStep: number): number {
   const creep = 0.9 * (1 - Math.exp(-secondsInStep / SECONDS_PER_STEP))
-  if (progress.stage === 'checking') return 0.01
   if (progress.stage === 'uploading') return 0.02
   if (progress.stage === 'queued') return 0.04
   const { done, total } = progress
@@ -190,7 +183,6 @@ export function progressFraction(progress: PdfProgress, secondsInStep: number): 
 }
 
 export function progressLabel(progress: PdfProgress): string {
-  if (progress.stage === 'checking') return 'Checking that you are not a robot'
   if (progress.stage === 'uploading') return 'Uploading'
   if (progress.stage === 'queued') return 'Waiting for its turn'
   const { done, total } = progress

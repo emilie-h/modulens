@@ -23,6 +23,14 @@ page.on('request', (r) => {
   if (protocol.startsWith('http') && hostname !== 'localhost') external.add(hostname)
 })
 
+// A build with a robot check loads Cloudflare's widget on the start page: stand in for it.
+await page.route('https://challenges.cloudflare.com/**', (route) =>
+  route.fulfill({
+    contentType: 'text/javascript',
+    body: 'window.turnstile = { render: () => "widget", remove() {} }',
+  }),
+)
+
 const drawn = () =>
   page.waitForFunction(() => {
     const img = document.querySelector('[data-testid="score-page"]')

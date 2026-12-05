@@ -46,7 +46,7 @@ cd server
 MuseScore export from MusicXML or PDF input, audio export, instrument sounds,
 and instrument presets. A build offers PDF input only when
 `VITE_PDF_SERVICE_URL` is set, as the live website's is. The live website also asks for a
-Cloudflare Turnstile robot check before an upload ([infra/pdf-lambda](infra/pdf-lambda/README.md)).
+Cloudflare Turnstile robot check, shown on the start page, before an upload ([infra/pdf-lambda](infra/pdf-lambda/README.md)).
 
 ## Known limits
 
@@ -62,7 +62,9 @@ Score files are treated as untrusted.
 - **Output:** text from a score is escaped in generated MusicXML. React escapes it on screen,
   and score previews are shown as images, so nothing in them can run. No raw HTML is injected.
 - **Content Security Policy:** production builds load only the app's own files and block
-  scripted network requests, except to the PDF service when the build names one. It is not applied by `npm run dev`.
+  scripted network requests, except to the PDF service when the build names one, and to
+  Cloudflare for its robot check. It also requires Trusted Types, so the browser refuses text as
+  HTML or script (`web/src/core/trustedTypes.ts`). It is not applied by `npm run dev`.
 - **Hosting:** CloudFront sends these headers over HTTPS (`infra/hosting.yml`), and so does
   `npm run preview`. Another host must send `SECURITY_HEADERS` (`web/vite.config.ts`) too. The
   `<meta>` tag in the build does not cover the score-drawing worker or stop other sites from

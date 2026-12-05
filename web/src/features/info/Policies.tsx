@@ -53,8 +53,8 @@ const PRIVACY: Part[] = [
       Our hosting provider, which processes it for us.{' '}
       {BOT_CHECK && (
         <>
-          When you upload a PDF, Cloudflare checks that you are not a robot, and receives your IP
-          address and technical data about your browser (
+          On the start page and before a PDF upload, Cloudflare checks that you are not a robot,
+          and receives your IP address and technical data about your browser (
           <a className="text-link" href={TURNSTILE_PRIVACY_URL} rel="noreferrer">
             Turnstile privacy notice
           </a>

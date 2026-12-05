@@ -2,9 +2,9 @@
  * Cloudflare Turnstile, which tells people from robots before a PDF is uploaded. The service
  * has Cloudflare confirm the token (server/app/turnstile.py).
  *
- * Nothing is loaded from Cloudflare until someone opens a PDF.
+ * The widget sits on the start page, so that the check is usually passed before a file is
+ * chosen. Its token is kept here until a PDF needs it.
  */
-import { ScoreError } from './musicxml/xml'
 import { PDF_STORAGE } from './pdfService'
 
 const SITE_KEY: string = import.meta.env.VITE_TURNSTILE_SITE_KEY ?? ''
@@ -13,11 +13,21 @@ const SITE_KEY: string = import.meta.env.VITE_TURNSTILE_SITE_KEY ?? ''
 export const BOT_CHECK = Boolean(PDF_STORAGE && SITE_KEY)
 
 const SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
-/** Time to load the widget and, if it asks, to tick its box. */
-const TIMEOUT_MILLISECONDS = 2 * 60 * 1000
-const NOT_LOADED =
-  'The robot check could not load. Allow challenges.cloudflare.com in your browser, then try again.'
-const NOT_PASSED = 'The robot check was not passed. Try again.'
+/** Cloudflare accepts a token for five minutes: this leaves time to send it. */
+const TOKEN_MILLISECONDS = 280 * 1000
+
+let spare: { token: string; since: number } | undefined
+
+export function keepToken(token: string, now = Date.now()): void {
+  spare = { token, since: now }
+}
+
+/** The token of a check passed recently, if there is one. Each works once. */
+export function takeToken(now = Date.now()): string | undefined {
+  const found = spare
+  spare = undefined
+  return found && now - found.since < TOKEN_MILLISECONDS ? found.token : undefined
+}
 
 interface Turnstile {
   render: (box: HTMLElement, options: Record<string, unknown>) => string
@@ -37,8 +47,8 @@ function load(): Promise<Turnstile> {
     const script = document.createElement('script')
     const fail = () => {
       script.remove()
-      loading = undefined // try again with the next file
-      reject(new ScoreError(NOT_LOADED))
+      loading = undefined // try again next time
+      reject(new Error('Turnstile did not load.'))
     }
     script.src = SCRIPT
     script.onload = () => (window.turnstile ? resolve(window.turnstile) : fail())
@@ -48,42 +58,38 @@ function load(): Promise<Turnstile> {
   return loading
 }
 
-/** Shows the widget, which stays out of sight unless it wants a click, and returns its token. */
-export function requestToken(signal: AbortSignal): Promise<string> {
-  return new Promise((resolve, reject) => {
-    signal.throwIfAborted()
-    const box = document.createElement('div')
-    box.className = 'bot-check'
-    let widget: string | undefined
-    let over = false
+export interface CheckEvents {
+  onToken: (token: string) => void
+  /** The widget could not be loaded, or failed. */
+  onProblem: (message: string) => void
+}
 
-    const finish = (settle: () => void) => {
-      if (over) return
-      over = true
-      clearTimeout(timer)
-      signal.removeEventListener('abort', abort)
-      if (widget !== undefined) window.turnstile?.remove(widget)
-      box.remove()
-      settle()
-    }
-    const fail = (problem: unknown) => finish(() => reject(problem))
-    const abort = () => fail(signal.reason)
-    const timer = setTimeout(() => fail(new ScoreError(NOT_PASSED)), TIMEOUT_MILLISECONDS)
-    signal.addEventListener('abort', abort, { once: true })
+const NOT_LOADED =
+  'The robot check could not load. Allow challenges.cloudflare.com in your browser, then try again.'
+const NOT_PASSED = 'The robot check was not passed. Try again.'
 
-    load().then((turnstile) => {
-      if (over) return
-      document.body.append(box)
+/** Puts the widget in `box`. Returns what takes it away again. */
+export function showCheck(box: HTMLElement, { onToken, onProblem }: CheckEvents): () => void {
+  let widget: string | undefined
+  let removed = false
+  load().then(
+    (turnstile) => {
+      if (removed) return
       widget = turnstile.render(box, {
         sitekey: SITE_KEY,
         action: 'pdf-upload', // the service accepts no other
-        appearance: 'interaction-only',
         theme: 'dark',
-        callback: (token: string) => finish(() => resolve(token)),
-        'error-callback': () => fail(new ScoreError(NOT_PASSED)),
-        'timeout-callback': () => fail(new ScoreError(NOT_PASSED)),
-        'unsupported-callback': () => fail(new ScoreError(NOT_PASSED)),
+        callback: onToken, // again whenever an old token is replaced
+        'error-callback': () => onProblem(NOT_PASSED),
+        'unsupported-callback': () => onProblem(NOT_PASSED),
       })
-    }, fail)
-  })
+    },
+    () => {
+      if (!removed) onProblem(NOT_LOADED)
+    },
+  )
+  return () => {
+    removed = true
+    if (widget !== undefined) window.turnstile?.remove(widget)
+  }
 }

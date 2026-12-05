@@ -200,7 +200,12 @@ jobs:
           fail=0
           for pattern in \
             "^content-security-policy:.*connect-src ${connect//./\\.};.*frame-ancestors 'none'" \
-            "^strict-transport-security:.*max-age=31536000" \
+            "^content-security-policy:.*require-trusted-types-for 'script'" \
+            "^strict-transport-security:.*max-age=63072000" \
+            "^x-frame-options: *DENY" \
+            "^cross-origin-opener-policy: *same-origin" \
+            "^cross-origin-resource-policy: *same-origin" \
+            "^permissions-policy:.*camera=\(\)" \
             "^x-content-type-options: *nosniff" \
             "^referrer-policy: *no-referrer" \
             "${robot_check[@]}"; do

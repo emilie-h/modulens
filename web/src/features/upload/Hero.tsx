@@ -1,6 +1,8 @@
 import { useRef } from 'react'
+import { BOT_CHECK, keepToken } from '../../core/botCheck'
 import { SUPPORTED_EXTENSIONS } from '../../core/document'
 import { PDF_SERVICE } from '../../core/pdfService'
+import { BotCheck } from './BotCheck'
 import { Playhead } from './Playhead'
 
 const ACCEPTED = PDF_SERVICE ? ['.pdf', ...SUPPORTED_EXTENSIONS] : SUPPORTED_EXTENSIONS
@@ -69,6 +71,12 @@ export function Hero({ dragging, onFile, onSample }: Props) {
             Try the sample <span aria-hidden="true" className="ml-2">→</span>
           </button>
         </div>
+        {/* A problem here is told when a PDF is chosen: other files do without the check. */}
+        {BOT_CHECK && (
+          <div className="mt-6">
+            <BotCheck onToken={keepToken} onProblem={() => {}} />
+          </div>
+        )}
       </div>
       <Playhead />
     </div>
