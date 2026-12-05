@@ -1,6 +1,7 @@
 """The web side of the AWS Lambda service, behind a function URL.
 
-    POST /jobs              body: {"size": n}  -> 202 {"id": "...", "upload": {url, fields}}
+    POST /jobs              body: {"size": n, "token": "..."}
+                                               -> 202 {"id": "...", "upload": {url, fields}}
     GET  /jobs/<id>                            -> status, page progress, warnings, error
     GET  /jobs/<id>/result                     -> the MusicXML once the job is done
     GET  /healthz                              -> {"ok": true}
@@ -11,6 +12,9 @@ same as service.py gives. CORS is handled by the function URL.
 
 Unless PUBLIC is "true", every path must start with /<ACCESS_KEY>, which keeps a test deployment
 private. Without a key, a deployment that is not public answers nobody.
+
+If TURNSTILE_PARAMETER is set, an upload also needs the token of a passed robot check
+(turnstile.py).
 """
 
 from __future__ import annotations
@@ -23,9 +27,11 @@ import os
 import re
 import secrets
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from app import turnstile
 from app.cloud_store import (
     LIFETIME_SECONDS,
     MAX_UPLOAD_BYTES,
@@ -41,6 +47,8 @@ from app.cloud_store import (
 JOB_PATH = re.compile(r"^/jobs/([0-9a-f]{32})(/result)?$")
 XML_TYPE = "application/vnd.recordare.musicxml+xml"
 UPLOAD_SECONDS = 5 * 60
+CHECK_FAILED = "The robot check failed. Try again."
+CHECK_UNAVAILABLE = "The robot check is not available. Try again later."
 
 
 @dataclass(frozen=True)
@@ -90,10 +98,17 @@ def _error(status: int, message: str) -> dict:
 
 
 class Api:
-    def __init__(self, store: Store, settings: Settings, clock=time.time) -> None:
+    def __init__(
+        self,
+        store: Store,
+        settings: Settings,
+        clock=time.time,
+        robot_check: Callable[[object], bool] | None = None,
+    ) -> None:
         self._store = store
         self._settings = settings
         self._clock = clock
+        self._robot_check = robot_check
 
     def handle(self, event: dict) -> dict:
         request = event["requestContext"]["http"]
@@ -119,7 +134,8 @@ class Api:
             body = event.get("body") or ""
             if event.get("isBase64Encoded"):
                 body = base64.b64decode(body)
-            size = json.loads(body)["size"]
+            asked = json.loads(body)
+            size = asked["size"]
             if type(size) is not int:
                 raise ValueError("size")
         except (ValueError, KeyError, TypeError):
@@ -136,6 +152,13 @@ class Api:
         room = self._settings.monthly_seconds - WORKER_TIMEOUT_SECONDS
         if self._store.used(month_of(now)) > room:
             return _error(503, MONTH_SPENT)
+        # Before counting, so that robots turned away do not use up the day's uploads.
+        if self._robot_check:
+            try:
+                if not self._robot_check(asked.get("token")):
+                    return _error(403, CHECK_FAILED)
+            except turnstile.CheckUnavailable:
+                return _error(503, CHECK_UNAVAILABLE)
         # The address is only needed to count, so a digest of it is enough.
         who = hashlib.sha256(address.encode()).hexdigest()[:32]
         expires = now + LIFETIME_SECONDS
@@ -189,5 +212,7 @@ _api: Api | None = None
 
 def handler(event: dict, context: Any = None) -> dict:
     global _api
-    _api = _api or Api(Store.from_env(), Settings.from_env())
+    _api = _api or Api(
+        Store.from_env(), Settings.from_env(), robot_check=turnstile.from_env()
+    )
     return _api.handle(event)

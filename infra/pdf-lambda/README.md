@@ -10,6 +10,7 @@ browser ──asks──> API function <── progress and result
 
 - **Public** for the live website, as set in `live.auto.tfvars`. Without that file the service
   answers only under an address containing a secret.
+- **Robot check:** an upload needs a passed Cloudflare Turnstile check. See below.
 - **Limits:** 20 MB and 12 pages, 6 uploads an hour from one address, 50 a day in all, 2 scores
   read at once, 15 minutes for a score.
 - **Monthly budget:** 28 hours of reading (`monthly_hours`), then uploads are refused until the
@@ -34,6 +35,31 @@ python deploy.py      # builds and uploads the image, then asks before applying
 
 It ends by printing how to start the web app against the new service. Run it again after
 changing anything in `server/`.
+
+## The robot check
+
+Cloudflare Turnstile, which is free. It has a widget with two keys:
+
+- the **site key** is public. The website is built with it: repository variable
+  `TURNSTILE_SITE_KEY`, and `BotCheckOrigin=https://challenges.cloudflare.com` in the hosting
+  stack (see below);
+- the **secret key** is stored in AWS, so that it is in no file and not in Terraform's state:
+
+  ```powershell
+  $s = Read-Host "Turnstile secret key" -MaskInput
+  aws ssm put-parameter --region eu-north-1 --name /modulens-pdf/turnstile-secret `
+    --type SecureString --value $s
+  ```
+
+  Add `--overwrite` to change it. A running service notices when the old one is refused.
+
+The widget has to list the website's hostname. `turnstile_parameter` in `live.auto.tfvars` makes
+the service ask for the check. To switch it off, remove that line and run `terraform apply`; the
+website may keep sending tokens. If the secret cannot be read or Cloudflare cannot be reached,
+uploads are refused. `terraform destroy` leaves the parameter:
+`aws ssm delete-parameter --region eu-north-1 --name /modulens-pdf/turnstile-secret`.
+
+The check does not cover status requests: the upload limits and the flood switch stay.
 
 ## The flood switch
 
@@ -61,12 +87,14 @@ until you have destroyed the service.
 The live website offers PDF input because:
 
 - the repository variables `PDF_SERVICE_URL` and `PDF_STORAGE_URL` hold the outputs
-  `service_url` and `storage_url`, and the website is built with them;
+  `service_url` and `storage_url`, and the website is built with them (and with
+  `TURNSTILE_SITE_KEY`);
 - the hosting stack allows their origins:
 
   ```powershell
   aws cloudformation deploy --region eu-north-1 --stack-name modulens --template-file infra/hosting.yml `
-    --capabilities CAPABILITY_IAM --parameter-overrides "ConnectSources=<service origin> <storage origin>"
+    --capabilities CAPABILITY_IAM --parameter-overrides "ConnectSources=<service origin> <storage origin>" `
+    "BotCheckOrigin=https://challenges.cloudflare.com"
   ```
 
 To take PDF input off the website, delete the two variables, run the CI workflow on `main`, set

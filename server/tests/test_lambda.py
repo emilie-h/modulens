@@ -1,12 +1,16 @@
 """The AWS Lambda version of the service, with the table and bucket kept in memory."""
 
 import json
+from urllib.parse import parse_qs
+
+import pytest
 
 from app.cloud_store import Store, month_of, result_key, upload_key
 from app.lambda_api import Api, Settings
 from app.lambda_switch import switch_off
 from app.lambda_worker import convert_upload, handler, uploaded_jobs
 from app.pdf import PdfError
+from app.turnstile import CheckUnavailable, Turnstile
 
 XML = b"<score-partwise><part id='P1'/></score-partwise>"
 
@@ -74,10 +78,11 @@ def call(api, method, path, body=None, address="192.0.2.1"):
     return answer["statusCode"], json.loads(text) if is_json else text
 
 
-def service(now=1_000_000, **settings):
+def service(now=1_000_000, robot_check=None, **settings):
     store, clock = MemoryStore(), [now]
     settings = {"public": True, **settings}
-    return store, Api(store, Settings(**settings), lambda: clock[0]), clock
+    api = Api(store, Settings(**settings), lambda: clock[0], robot_check)
+    return store, api, clock
 
 
 def upload(store, api, pdf=b"%PDF-1.7"):
@@ -253,3 +258,60 @@ def test_queue_messages_name_the_uploaded_jobs():
     messages = [{"body": json.dumps(m)} for m in (notice, other, {"Event": "test"})]
     assert uploaded_jobs({"Records": messages}) == ["a" * 32]
     assert callable(handler)
+
+
+def test_an_upload_needs_a_passed_robot_check():
+    def check(token):
+        if token == "down":
+            raise CheckUnavailable
+        return token == "person"
+
+    store, api, _ = service(robot_check=check, uploads_per_day=1)
+    for body in ({"size": 9}, {"size": 9, "token": "robot"}):
+        assert call(api, "POST", "/jobs", body)[0] == 403
+    assert call(api, "POST", "/jobs", {"size": 9, "token": "down"})[0] == 503
+    # Robots turned away took nothing from the day's uploads.
+    assert not store.counts and not store.jobs
+    assert call(api, "POST", "/jobs", {"size": 9, "token": "person"})[0] == 202
+
+
+def turnstile(answer, secret="s3cret"):
+    sent = []
+
+    def post(url, data):
+        sent.append(parse_qs(data.decode()))
+        if isinstance(answer, Exception):
+            raise answer
+        return json.dumps(answer).encode()
+
+    return Turnstile(lambda: secret, frozenset({"site.example"}), post), sent
+
+
+def test_turnstile_accepts_a_token_won_on_our_page_only():
+    ours = {"success": True, "hostname": "site.example", "action": "pdf-upload"}
+    check, sent = turnstile(ours)
+    assert check("token") is True
+    assert sent == [{"secret": ["s3cret"], "response": ["token"]}]
+    for wrong in (
+        {"success": False, "error-codes": ["invalid-input-response"]},
+        {**ours, "hostname": "evil.example"},
+        {**ours, "action": "login"},
+    ):
+        assert turnstile(wrong)[0]("token") is False
+
+
+def test_turnstile_asks_nothing_for_a_missing_or_oversized_token():
+    check, sent = turnstile({"success": True})
+    for token in (None, "", 7, "x" * 2049):
+        assert check(token) is False
+    assert not sent
+
+
+def test_turnstile_says_when_it_cannot_check():
+    for answer in (
+        OSError("no network"),
+        {"unexpected": True},
+        {"success": False, "error-codes": ["invalid-input-secret"]},
+    ):
+        with pytest.raises(CheckUnavailable):
+            turnstile(answer)[0]("token")

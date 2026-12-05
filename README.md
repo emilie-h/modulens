@@ -45,7 +45,8 @@ cd server
 
 MuseScore export from MusicXML or PDF input, audio export, instrument sounds,
 and instrument presets. A build offers PDF input only when
-`VITE_PDF_SERVICE_URL` is set, as the live website's is.
+`VITE_PDF_SERVICE_URL` is set, as the live website's is. The live website also asks for a
+Cloudflare Turnstile robot check before an upload ([infra/pdf-lambda](infra/pdf-lambda/README.md)).
 
 ## Known limits
 

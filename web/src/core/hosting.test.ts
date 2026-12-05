@@ -9,7 +9,10 @@ it('hosts the site with the same Content Security Policy as the app', () => {
   const policy = [...directives, "frame-ancestors 'none'"].join('; ')
   const hosting = read('../../../infra/hosting.yml')
   // The stack fills in what the page may connect to: nothing, unless it names a PDF service.
-  const template = policy.replace("connect-src 'none'", 'connect-src ${ConnectSources}')
+  // And where the robot check comes from, if there is one.
+  const template = policy
+    .replace("connect-src 'none'", 'connect-src ${ConnectSources}')
+    .replace(/(script|frame)-src [^;]+/g, '$& ${BotCheckOrigin}')
   expect(hosting).toContain(`ContentSecurityPolicy: !Sub "${template}"`)
   expect(hosting).toContain(`Default: "'none'"`)
 })

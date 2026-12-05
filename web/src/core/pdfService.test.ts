@@ -55,6 +55,26 @@ describe('convertPdf', () => {
     expect([...(sent[1]![1].body as FormData).keys()]).toEqual(['key', 'policy', 'file'])
   })
 
+  it('asks for the robot check first, and sends its token', async () => {
+    const sent: unknown[] = []
+    const seen: PdfProgress[] = []
+    const send = (async (_url: string, init: RequestInit) => {
+      sent.push(init.body)
+      return json({ error: 'The robot check failed. Try again.' }, 403)
+    }) as unknown as typeof fetch
+    const result = convertPdf(new Blob(['%PDF-1.7']), {
+      signal: new AbortController().signal,
+      onProgress: (p) => seen.push(p),
+      base: '/api',
+      toStorage: true,
+      verify: async () => 'passed',
+      fetch: send,
+    })
+    await expect(result).rejects.toThrow('robot check failed')
+    expect(sent).toEqual(['{"size":8,"token":"passed"}'])
+    expect(seen).toEqual([{ stage: 'checking' }, { stage: 'uploading' }])
+  })
+
   it('uploads, follows the progress and returns the score', async () => {
     const { send, urls } = replies(
       json({ id: 'abc' }, 202),
@@ -100,6 +120,7 @@ describe('convertPdf', () => {
 describe('progress', () => {
   it('only ever moves forward', () => {
     const steps: PdfProgress[] = [
+      { stage: 'checking' },
       { stage: 'uploading' },
       { stage: 'queued' },
       { stage: 'reading', done: 0, total: 0 },

@@ -12,6 +12,11 @@ Parameters:
     # What the web page may send requests to. For PDF input: the two addresses of the
     # recognition service, separated by a space (infra/pdf-lambda/README.md).
     Default: "'none'"
+  BotCheckOrigin:
+    Type: String
+    # Where the robot check on PDF upload comes from: https://challenges.cloudflare.com, or nothing.
+    AllowedValues: ['', 'https://challenges.cloudflare.com']
+    Default: ''
   CreateOidcProvider:
     Type: String
     AllowedValues: ['true', 'false']
@@ -73,7 +78,7 @@ Resources:
         Name: !Sub '${AWS::StackName}-${AWS::Region}-security'
         SecurityHeadersConfig:
           ContentSecurityPolicy:
-            ContentSecurityPolicy: !Sub "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; worker-src 'self'; connect-src ${ConnectSources}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+            ContentSecurityPolicy: !Sub "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' ${BotCheckOrigin}; style-src 'self'; img-src 'self' blob: data:; font-src 'self'; worker-src 'self'; connect-src ${ConnectSources}; frame-src 'self' ${BotCheckOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
             Override: true
           ContentTypeOptions:
             Override: true

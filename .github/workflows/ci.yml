@@ -32,11 +32,13 @@ jobs:
       - run: npm audit --audit-level=high
       - run: npm run typecheck
       - run: npm test
-      # PDF input is offered when the repository variables name the recognition service.
+      # PDF input is offered when the repository variables name the recognition service,
+      # with a robot check when they hold the site key of a Turnstile widget.
       - run: npm run build
         env:
           VITE_PDF_SERVICE_URL: ${{ vars.PDF_SERVICE_URL }}
           VITE_PDF_STORAGE_URL: ${{ vars.PDF_STORAGE_URL }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
 
       # Runs against the production build, so the Content Security Policy applies.
       - name: Browser smoke test
@@ -44,6 +46,7 @@ jobs:
           APP_URL: http://localhost:4173/
           VITE_PDF_SERVICE_URL: ${{ vars.PDF_SERVICE_URL }}
           VITE_PDF_STORAGE_URL: ${{ vars.PDF_STORAGE_URL }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
         run: |
           npm run preview -- --port 4173 --strictPort &
           preview_pid=$!
@@ -177,12 +180,20 @@ jobs:
           SITE_URL: ${{ vars.SITE_URL }}
           PDF_SERVICE_URL: ${{ vars.PDF_SERVICE_URL }}
           PDF_STORAGE_URL: ${{ vars.PDF_STORAGE_URL }}
+          TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
         run: |
           # The page may connect to nothing, or to the two addresses of the PDF service only.
           origin() { sed -E 's#^(https://[^/]+).*#\1#' <<< "$1"; }
           connect="'none'"
           if [ -n "$PDF_SERVICE_URL" ]; then
             connect="$(origin "$PDF_SERVICE_URL") $(origin "$PDF_STORAGE_URL")"
+          fi
+          # The widget of the robot check needs its script and its frame.
+          robot_check=()
+          if [ -n "$TURNSTILE_SITE_KEY" ]; then
+            for directive in script-src frame-src; do
+              robot_check+=("^content-security-policy:.*$directive [^;]*https://challenges\.cloudflare\.com")
+            done
           fi
           headers=$(curl --silent --show-error --fail --head --retry 5 --retry-all-errors "$SITE_URL/")
           echo "$headers"
@@ -191,7 +202,8 @@ jobs:
             "^content-security-policy:.*connect-src ${connect//./\\.};.*frame-ancestors 'none'" \
             "^strict-transport-security:.*max-age=31536000" \
             "^x-content-type-options: *nosniff" \
-            "^referrer-policy: *no-referrer"; do
+            "^referrer-policy: *no-referrer" \
+            "${robot_check[@]}"; do
             if ! grep -qiE "$pattern" <<< "$headers"; then
               echo "::error::Missing header matching: $pattern"
               fail=1
