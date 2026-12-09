@@ -2,7 +2,7 @@
 #   docker build -t modulens-server server
 #   docker run --rm -p 8000:8000 --memory 3g modulens-server
 # For AWS Lambda (infra/pdf-lambda): docker build --target lambda server
-FROM python:3.12-slim-bookworm AS recogniser
+FROM python:3.13-slim-bookworm AS recogniser
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
