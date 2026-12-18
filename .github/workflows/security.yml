@@ -71,7 +71,20 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install pip-audit
       - run: pip-audit --requirement server/requirements-dev.txt
-      - run: pip-audit --requirement server/requirements.txt
+      # Findings listed in server/pip-audit-ignore.txt are skipped until their review date.
+      - name: Audit what the service runs on
+        run: |
+          list=server/pip-audit-ignore.txt
+          review=$(sed -n 's/^# review-by: *//p' "$list")
+          accepted=()
+          if [[ "$(date -u +%F)" < "$review" ]]; then
+            while read -r id; do
+              accepted+=(--ignore-vuln "$id")
+            done < <(grep -vE '^(#|[[:space:]]*$)' "$list" | tr -d '\r')
+          else
+            echo "::warning file=$list::The accepted findings are due for review."
+          fi
+          pip-audit --requirement server/requirements.txt "${accepted[@]}"
 
   # Misconfiguration in the CloudFormation template
   iac:

@@ -104,6 +104,13 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install cfn-lint
       - run: cfn-lint infra/hosting.yml
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive infra
+      # Without the state and without AWS: this checks the code, not what is deployed.
+      - run: terraform -chdir=infra/pdf-lambda init -backend=false -input=false -lockfile=readonly
+      - run: terraform -chdir=infra/pdf-lambda validate
 
   # Builds the recognition service image and checks that it starts. Nothing is published.
   docker:
